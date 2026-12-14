@@ -1,0 +1,132 @@
+"""Exercise CLI, task order, resume and planner without creating test artifacts."""
+from contextlib import redirect_stdout, redirect_stderr
+from copy import deepcopy
+import io
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import scan
+
+
+class ScanTests(unittest.TestCase):
+    def setUp(self):
+        self.files = {}
+        self.work = Path.cwd() / 'virtual-scan-run'
+        self.root = self.work / 'scan'
+        self.entry = self.root / 'step-00000001.json'
+        self.submit = Path('input.json')
+        self.context = dict(run_id='run', work=self.work, duration=1234,
+                            topics=[dict(id=t, title=t, notes='', content='') for t in ('A','B')])
+        self.transcript = {'segments':[dict(start=1199, end=1201, text='boundary')]}
+        self.first = dict(run_id='run', part=1, candidates=[dict(topic_id='A', match_start=1199)])
+        self.second = dict(run_id='run', part=2, candidates=[dict(topic_id='A', match_start=1200)])
+        self.clip = dict(start=1190, match_start=1199, next_topic_start=1202)
+        self.a = dict(run_id='run', topic_id='A', clips=[self.clip])
+        self.b = dict(run_id='run', topic_id='B', clips=[])
+
+        def save(path, data):
+            self.assertEqual(self.files.setdefault(path, deepcopy(data)), data)
+            return path
+
+        for obj, key, fn in [
+            (scan.clipper, 'open_run', lambda job: self.context),
+            (scan.clipper, 'current_transcript', lambda ctx: self.transcript),
+            (scan.clipper, 'write_json', save), (scan.clipper, 'write_text', save),
+            (scan, 'write_json', save), (scan, 'read_json', lambda p: deepcopy(self.files[p])),
+            (Path, 'exists', lambda p: p in self.files),
+            (Path, 'glob', lambda p, pattern: [f for f in self.files if f.parent == p and f.match(pattern)])]:
+            mock = patch.object(obj, key, fn)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def call(self, data=None, fail=False):
+        args = ['--job', 'job.json']
+        if data is not None:
+            self.files[self.submit] = data
+            args.extend(['--submit', str(self.submit)])
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = scan.main(args)
+        self.assertEqual(code, 2 if fail else 0, err.getvalue())
+        if fail:
+            self.assertTrue(json.loads(err.getvalue())['error'])
+            self.assertFalse(out.getvalue())
+        else:
+            return json.loads(out.getvalue())
+
+    def test_materials_resume_and_plan(self):
+        start = self.call()
+        self.assertEqual((start['part'], start['end'], start['total']), (1,1200,4))
+        second = self.call(self.first)
+        self.assertEqual(second, self.call())
+        self.assertEqual(second, self.call(self.first))
+        self.assertEqual((second['start'], second['end']), (1200,1234))
+        current = self.call(self.second)
+        self.assertEqual(current['topic_id'], 'A')
+        self.assertEqual([r['match_start'] for r in current['candidates']], [1199,1200])
+        for path in current['materials']:
+            self.assertIn('boundary', self.files[Path(path)])
+        self.assertEqual(self.call(self.a)['topic_id'], 'B')
+        done = self.call(self.b)
+        self.assertEqual(done, self.call())
+        self.assertEqual(done, self.call(self.b))
+        self.assertEqual(done['phase'], 'done')
+        self.assertEqual(self.files[Path(done['plan'])], dict(schema_version=2, run_id='run',
+                         clips=[dict(self.clip, topic_id='A')], not_found_topic_ids=['B']))
+
+    def test_part_errors_do_not_advance(self):
+        for bad in [self.second, self.a, dict(self.first, part=True), dict(self.first, run_id='old'),
+                    dict(self.first, extra=0), dict(self.first, candidates=self.first['candidates'] * 2),
+                    dict(self.first, candidates=[dict(topic_id='X', match_start=0)])]:
+            self.call(bad, True)
+        for value in [-1, 1200, False, '1', float('inf')]:
+            self.call(dict(self.first, candidates=[dict(topic_id='A', match_start=value)]), True)
+        self.assertEqual(self.call()['completed'], 0)
+
+    def test_no_overwrite_or_skip(self):
+        self.call(self.first)
+        self.call(dict(self.first, candidates=[]), True)
+        self.call(self.a, True)
+        self.assertEqual(self.call()['completed'], 1)
+
+    def test_reject_bad_intervals(self):
+        self.call(self.first)
+        self.call(self.second)
+        for clips in [[dict(self.clip, start=1178)], [dict(self.clip, next_topic_start=1235)],
+                      [dict(self.clip, topic_id='A')], [self.clip]*2, [{}], None]:
+            self.call(dict(self.a, clips=clips), True)
+        self.assertEqual(self.call()['completed'], 2)
+
+    def test_recheck_can_add_missing_hits_and_nesting(self):
+        self.call(dict(self.first, candidates=[]))
+        self.call(dict(self.second, candidates=[]))
+        self.call(dict(self.a, clips=[dict(self.clip, next_topic_start=None),
+                                     dict(start=1, match_start=3, next_topic_start=6)]))
+        done = self.call(dict(self.b, clips=[self.clip]))
+        self.assertEqual(done['clips'], 3)
+        self.assertEqual(done['not_found_topic_ids'], [])
+
+    def test_damaged_history(self):
+        self.call(self.first)
+        self.call(self.second)
+        self.files[self.entry]['data']['candidates'] = []
+        self.call(fail=True)
+        del self.files[self.entry]
+        self.call(fail=True)
+
+    def test_plan_recovery_and_conflict(self):
+        for item in [self.first, self.second, self.a, self.b]:
+            result = self.call(item)
+        path = Path(result['plan'])
+        del self.files[path]
+        self.assertEqual(self.call(), result)
+        self.files[path]['clips'] = []
+        self.call(fail=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

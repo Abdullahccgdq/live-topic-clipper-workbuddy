@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "python": "3.12.14",
+  "passed": true,
+  "tests_run": 82,
+  "errors": 0,
+  "failures": 0,
+  "skipped": 0,
+  "tested_files_sha256": {
+    "scripts/asr.py": "5ee333237cdece263a6a12b695516c274a68e02c5129ff2d14100c570404aec6",
+    "scripts/audio.py": "d1046857e3f949c748beb5bede5dc8ed60c6d962c77beaf9beb977964b066a1c",
+    "scripts/clipper.py": "d93839131461d12a959bfbb278c7958a07982c404b894b8b73b6360698387e37",
+    "scripts/common.py": "0508950e6bdd6a0c6f3a374258a7da96cd6fcd54dbb8736ca9ea644d71527d09",
+    "scripts/doctor.py": "afcde4e9c02e1e90d123988510059b5194f0ee8834825f1bff88ae4ccdd72951",
+    "scripts/inputs.py": "f4442e2593492c8c2f7a24723727ae3044f765583f08bb9a59d829b4d3ed4227",
+    "scripts/media.py": "dbbf974b6bd0734515ecac4d5a02674c63e55dfc1365eeebfe980ffa7a1e32d4",
+    "scripts/package_skill.py": "0496e9a64b67d05e1e7a06fd3ed242d6ab2689ec0054fdf673c4e612a7d346c3",
+    "scripts/planner.py": "dc4a4ebb2992e7e084893dbe73ea55db01ee269b0bb4e7f7c7e1f83cdcc41372",
+    "scripts/scan.py": "d1020c9f06b7c54b4a650b884030e56b9d7d715a68acade94f477c738ccbea15",
+    "tests/test_audio.py": "e950b1b08036d67414d6e1f231fb4d18ec80611b0b322ffd3615a1d59ef34497",
+    "tests/test_controller.py": "e4569c89752c3c34ab9911d53aef8c821245a2a0fb2e8da020b8616124e5d85b",
+    "tests/test_media.py": "cb30d2ca9d0538307d0745317be3bfc8369052f73930ddd40337b1e5d14487b2",
+    "tests/test_names.py": "34d4413af532f0fcd5f98e612512d843ac6f3b7d43e074eb18f3370ab2c5642a",
+    "tests/test_planner_inputs.py": "18ad51eef421868bfb2db66cdfad2081661c8917b37df4b9cb2d9df453a77af8",
+    "tests/test_scan.py": "cabb0d42a11e978855d81b02481445c85ff311d2f339e7321cd36767d9edda3e",
+    "tests/test_seams.py": "0358e84d617606b845b0957d4a6909fba77b5f1a14b914fc0eea2cb1311096fd"
+  }
+}

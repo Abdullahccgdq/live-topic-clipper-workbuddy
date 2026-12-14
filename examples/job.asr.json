@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "project_id": "fictional-topic-asr-demo",
+  "video": "fictional-live-120s.mp4",
+  "topics": "topics.csv",
+  "output_dir": "output",
+  "tools": {
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe"
+  },
+  "asr": {
+    "python": "C:/existing-python/python.exe",
+    "model": "C:/existing-models/faster-whisper-local",
+    "device": "cpu",
+    "compute_type": "int8",
+    "chunk_seconds": 600,
+    "context_seconds": 5,
+    "language": "zh",
+    "vad_filter": true
+  }
+}

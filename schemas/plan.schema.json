@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:live-topic-clipper:plan:v2",
+  "title": "live-topic-clipper extraction plan v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run_id", "clips", "not_found_topic_ids"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "run_id": {"type": "string", "minLength": 1},
+    "clips": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["topic_id", "match_start", "start", "next_topic_start"],
+        "properties": {
+          "topic_id": {"type": "string", "minLength": 1},
+          "match_start": {"type": "number", "minimum": 0},
+          "start": {"type": "number", "minimum": 0},
+          "next_topic_start": {"type": ["number", "null"], "minimum": 0}
+        }
+      }
+    },
+    "not_found_topic_ids": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    }
+  },
+  "$comment": "Times are finite source-relative seconds. The controller additionally enforces start <= match_start, match_start - start <= 20, next_topic_start > start, and no duplicate same-topic ranges."
+}

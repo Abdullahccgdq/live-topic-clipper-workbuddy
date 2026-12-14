@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "project_id": "fictional-external-recording-demo",
+  "video": "fictional-live-120s.mov",
+  "topics": "topics.csv",
+  "output_dir": "output-external-2.1",
+  "tools": {"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"},
+  "external_audio": {
+    "path": "fictional-live-recording.wav",
+    "sync": {"mode": "auto", "max_offset_seconds": 120}
+  },
+  "export": {"mode": "copy", "preset": "fast", "crf": 18},
+  "transcript": "transcript.srt"
+}

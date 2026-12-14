@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:live-topic-clipper-workbuddy:job:v1.0.0",
+  "title": "live-topic-clipper-workbuddy 1.0.0 job",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "video", "topics", "output_dir"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "project_id": {"type": "string", "minLength": 1},
+    "video": {"type": "string", "minLength": 1},
+    "topics": {"type": "string", "minLength": 1},
+    "output_dir": {"type": "string", "minLength": 1},
+    "subtitles": {"type": "boolean", "default": false},
+    "tools": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "ffmpeg": {"type": "string", "minLength": 1},
+        "ffprobe": {"type": "string", "minLength": 1}
+      }
+    },
+    "export": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["copy", "accurate"], "default": "copy"},
+        "preset": {"enum": ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"], "default": "fast"},
+        "crf": {"type": "integer", "minimum": 0, "maximum": 51, "default": 18}
+      }
+    },
+    "external_audio": {
+      "type": "object", "additionalProperties": false, "required": ["path"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sync": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "mode": {"enum": ["auto", "manual"], "default": "auto"},
+            "offset_seconds": {"type": "number", "default": 0},
+            "drift_ppm": {"type": "number", "minimum": -2000, "maximum": 2000, "default": 0},
+            "max_offset_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600, "default": 120}
+          }
+        }
+      },
+      "$comment": "external_seconds=(1+drift_ppm/1e6)*video_seconds+offset_seconds. Explicit offset/drift require manual. Audio must cover the video; auto needs common video/recording waveform."
+    },
+    "transcript": {"type": "string", "minLength": 1},
+    "asr": {
+      "type": "object", "additionalProperties": false, "required": ["model"],
+      "properties": {
+        "python": {"type": "string", "minLength": 1},
+        "model": {"type": "string", "minLength": 1},
+        "device": {"enum": ["cuda", "cpu"]},
+        "compute_type": {"type": ["string", "null"]},
+        "chunk_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "context_seconds": {"type": "number", "minimum": 0},
+        "language": {"type": "string", "minLength": 1},
+        "vad_filter": {"type": "boolean"}
+      }
+    }
+  },
+  "oneOf": [
+    {"required": ["transcript"], "not": {"required": ["asr"]}},
+    {"required": ["asr"], "not": {"required": ["transcript"]}}
+  ],
+  "$comment": "Paths are job-relative unless absolute. Imported transcripts must use the video timeline. Reuse plans only with this run's new run_id."
+}

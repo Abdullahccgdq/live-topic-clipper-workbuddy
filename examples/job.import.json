@@ -1,0 +1,12 @@
+{
+  "schema_version": 2,
+  "project_id": "fictional-topic-demo",
+  "video": "fictional-live-120s.mp4",
+  "topics": "topics.csv",
+  "output_dir": "output",
+  "tools": {
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe"
+  },
+  "transcript": "transcript.srt"
+}

@@ -1,0 +1,25 @@
+{
+  "schema_version": 2,
+  "run_id": "fictional-run-120s",
+  "clips": [
+    {
+      "topic_id": "T001",
+      "match_start": 25.0,
+      "start": 15.0,
+      "next_topic_start": 80.0
+    },
+    {
+      "topic_id": "T002",
+      "match_start": 43.0,
+      "start": 40.0,
+      "next_topic_start": 50.0
+    },
+    {
+      "topic_id": "T001",
+      "match_start": 100.0,
+      "start": 95.0,
+      "next_topic_start": null
+    }
+  ],
+  "not_found_topic_ids": ["T003"]
+}
