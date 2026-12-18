@@ -82,12 +82,15 @@ def _normalise_topics(rows):
         identifier = _topic_text(values.get("id"), f"Topic {index} id") or f"T{index:03d}"
         if identifier in identifiers:
             raise ClipError(f"Topic ids must be unique: {identifier}")
+        content = _topic_text(values.get("content"), f"Topic {identifier} content")
         title = _topic_text(values.get("title"), f"Topic {identifier} title")
+        if not title:
+            title = content
         if not title:
             raise ClipError(f"Topic {identifier} title must be nonempty")
         identifiers.add(identifier)
         result.append({"id": identifier, "title": title,
-                       "content": _topic_text(values.get("content"), f"Topic {identifier} content"),
+                       "content": content,
                        "notes": _topic_text(values.get("notes"), f"Topic {identifier} notes")})
     return result
 
@@ -119,12 +122,16 @@ def _xlsx_rows(path):
     try:
         workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
         sheet = workbook.active
-        cells = iter(sheet.iter_rows())
-        header_cells = next(cells, ())
-        headers = [cell.value for cell in header_cells]
+        cells = enumerate(sheet.iter_rows(), 1)
+        headers = []
+        for _, header_cells in cells:
+            values = [cell.value for cell in header_cells]
+            if any(not _blank(value) for value in values):
+                headers = values
+                break
         names = [_header(value) for value in headers]
         rows = []
-        for index, row in enumerate(cells, 2):
+        for index, row in cells:
             values = []
             for column, cell in enumerate(row):
                 if column < len(names) and names[column] is not None and cell.data_type == "f":

@@ -186,6 +186,27 @@ class InputAndASRTests(unittest.TestCase):
         workbook.close()
         self.assertEqual(load_topics(path)[0]['id'], 'X')
 
+    def test_xlsx_topics_skip_leading_blank_rows(self):
+        try:
+            from openpyxl import Workbook
+        except ImportError:
+            self.skipTest('Optional existing openpyxl unavailable')
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append([None, None, None, None, None])
+        sheet.append(['开始', '结束', '时长', '话题', '内容'])
+        sheet.append(['21.32', None, None, '周文强违法', None])
+        sheet.append(['21.37', None, None, '欠银行2个亿', '今天开心就是最大正义'])
+        sheet.append(['21.40', None, None, None, '看新闻这段不播'])
+        path = self.work / 'original-layout.xlsx'
+        workbook.save(path)
+        workbook.close()
+        topics = load_topics(path)
+        self.assertEqual([t['id'] for t in topics], ['T001', 'T002', 'T003'])
+        self.assertEqual(topics[0]['title'], '周文强违法')
+        self.assertEqual(topics[1]['content'], '今天开心就是最大正义')
+        self.assertEqual(topics[2]['title'], '看新闻这段不播')
+
     def test_offline_asr_chunks_keep_original_timeline(self):
         ranges = chunk_ranges(25, 10, 5)
         self.assertEqual(ranges[1]['read_start'], 5)

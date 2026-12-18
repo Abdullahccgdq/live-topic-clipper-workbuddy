@@ -1,4 +1,4 @@
-# 直播话题剪辑 · WorkBuddy 1.1.1
+# 直播话题剪辑 · WorkBuddy 1.1.2
 
 面向 WorkBuddy 和 Hy4 Flash 的独立技能，基于 live-topic-clipper 2.1.2。按话题表提取多段视频，可替换外录。目标客户端和模型仍需实机验证。
 
@@ -101,7 +101,7 @@ external_seconds = (1 + drift_ppm / 1000000) * video_seconds + offset_seconds
 }
 ```
 
-所有时间从原视频零点起算。`0 <= start <= match_start < end <= 视频时长`；20 秒只是默认回看窗口，同一来电或连续陈述可继续追溯开场。`next_topic_start: null` 表示原视频物理末尾。不要添加 evidence、coverage、status、reason 或输出路径；不能因转写空白而臆造未找到话题。
+所有时间从原视频零点起算。`0 <= start <= match_start < end <= 视频时长`；20 秒只是默认回看窗口，不是上限；前置只要仍属同一话题或直接引出该话题，就应回溯到它的真正开端。`next_topic_start: null` 表示原视频物理末尾。不要添加 evidence、coverage、status、reason 或输出路径；不能因转写空白而臆造未找到话题。
 
 ## 交付与续跑
 

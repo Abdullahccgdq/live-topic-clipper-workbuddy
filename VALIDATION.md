@@ -1,8 +1,8 @@
-# WorkBuddy 1.1.1 验证范围
+# WorkBuddy 1.1.2 验证范围
 
-Windows、Python 3.11.9（带 NumPy、openpyxl）、本地 FFmpeg 和 FFprobe。86 项测试通过，无错误、失败或跳过。安装有 NumPy 和 openpyxl 的环境可在包根目录运行 `python -B -m unittest discover -s tests -v`。测试产物保留于 .validation，不打包。
+Windows、Python 3.11.9（带 NumPy、openpyxl）、本地 FFmpeg 和 FFprobe。87 项测试通过，无错误、失败或跳过。安装有 NumPy 和 openpyxl 的环境可在包根目录运行 `python -B -m unittest discover -s tests -v`。测试产物保留于 .validation，不打包。
 
-1.1.1 只改文档（SKILL.md 去除 1.1.0 中的重复段落并补跨设备提示；脚本仅版本号从 1.1.0 改为 1.1.1），测试与 1.1.0 相同全部通过。
+1.1.1 修复 SKILL.md 重复段落并补跨设备提示。1.1.2 修复 XLSX 话题表读取：跳过表头前的空行，话题标题为空时回退为内容文本（对应原表“开始/结束/时长/话题/内容”布局与 3 行空标题），并新增 1 项测试；前置规则改为向前回溯到相关内容真正开端，20 秒仅为默认检查窗口。已用原表 `素材/原素材/1.xlsx` 实测读出 45 题，标题与既有规范化结果一致。
 
 ## 干净目录（模拟另一台设备）实测
 
