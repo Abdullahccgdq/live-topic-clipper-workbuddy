@@ -110,14 +110,28 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(done['clips'], 3)
         self.assertEqual(done['not_found_topic_ids'], [])
 
+    def test_keyword_hits_surface_repeat_occurrence(self):
+        segments = [dict(start=float(n * 20), end=float(n * 20 + 2), text=f'普通闲聊内容第{n}段') for n in range(1, 12)]
+        segments[5] = dict(start=100.0, end=102.0, text='女性出轨率远高于男性')
+        segments[9] = dict(start=180.0, end=182.0, text='你说女性出轨率比较高')
+        hits = scan.keyword_hits({'segments': segments},
+                                 dict(id='T042', title='你说女性出轨率高，我以为男性出轨率高，就很好奇是事实吗。',
+                                      content='', notes=''))
+        self.assertTrue(any(h['start'] <= 100.0 <= h['end'] for h in hits), hits)
+        self.assertFalse(any('普通闲聊' in h['text'] for h in hits), hits)
+
     def test_repeat_nested_review_and_long_call(self):
-        self.assertIn('nested', self.call()['instruction'])
+        start = self.call()
+        self.assertIn('nested', start['instruction'])
+        self.assertIn('one topic per time block', start['instruction'])
         self.call(dict(self.first, candidates=[dict(topic_id='A', match_start=65),
                                                dict(topic_id='A', match_start=1199)]))
         review = self.call(dict(self.second, candidates=[]))
         self.assertEqual(review['parts_without_hits'], [2])
         self.assertEqual(len(review['candidates']), 2)
         self.assertIn('A-B-A', review['instruction'])
+        self.assertIn('keyword_hits', review['instruction'])
+        self.assertIn('keyword_hits', review)
         outer = dict(start=5, match_start=65, next_topic_start=100)
         nested = self.call(dict(self.a, clips=[outer, self.clip]))
         self.assertEqual(nested['parts_without_hits'], [1, 2])

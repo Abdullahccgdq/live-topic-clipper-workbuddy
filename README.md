@@ -1,4 +1,4 @@
-# 直播话题剪辑 · WorkBuddy 1.1.4
+# 直播话题剪辑 · WorkBuddy 1.1.5
 
 面向 WorkBuddy 和 Hy4 Flash 的独立技能，基于 live-topic-clipper 2.1.2。按话题表提取多段视频，可替换外录。目标客户端和模型仍需实机验证。
 
@@ -30,7 +30,7 @@ PYTHON -B scripts/clipper.py export --job JOB --plan PLAN
 先检查，缺项先报告。prepare 成功后运行 scan，按返回的 phase 做一项，使用 template 填写新 JSON 文件并提交，循环直到 done。中断后不带 --submit 查询下一项。不要把空模板批量提交。长任务等待实际结果，不重复启动。
 
 - part 阶段读完 material，按语义提取当前核心区间 [start,end) 内的全部候选，前后上下文只辅助判断。提交 `{"run_id":"当前ID","part":1,"candidates":[{"topic_id":"T001","match_start":15}]}`。每次出现分别记录。确认无候选用空数组。
-- topic 阶段对照话题和 candidates 反查 materials，包括没有关键词的段落。检查漏段、误报和跨段连续内容。必要时用 `PYTHON -B scripts/clipper.py context --job JOB --at 秒数`。提交 `{"run_id":"当前ID","topic_id":"T001","clips":[{"match_start":15,"start":10,"next_topic_start":40}]}`。时间为原片相对秒，结束于片尾用 null。确认未找到才用空 clips。材料不足时停下说明缺口。
+- topic 阶段对照话题和 candidates 反查 materials，包括没有关键词的段落。程序返回的 `keyword_hits` 是标题/内容词面在全转写上的命中窗口（已滤掉常见词），必须逐条看上下文，属于本话题就加入 clips；没有命中不代表没有，同义改写仍需通读 materials。检查漏段、误报和跨段连续内容，特别检查其他话题长片段内部是否嵌有本话题的独立提问。必要时用 `PYTHON -B scripts/clipper.py context --job JOB --at 秒数`。提交 `{"run_id":"当前ID","topic_id":"T001","clips":[{"match_start":15,"start":10,"next_topic_start":40}]}`。时间为原片相对秒，结束于片尾用 null。确认未找到才用空 clips。材料不足时停下说明缺口。
 - done 阶段用返回的 plan 路径导出。导出自动检查，必要时用 `PYTHON -B scripts/clipper.py check --job JOB --plan PLAN --mode media` 复查。程序验证提交完整性，内容是否找全仍需模型判断。
 
 ### 判断示例
