@@ -110,6 +110,17 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(done['clips'], 3)
         self.assertEqual(done['not_found_topic_ids'], [])
 
+    def test_materials_include_keyword_hints(self):
+        transcript = {'segments': [dict(start=0.0, end=2.0, text='普通闲聊开场'),
+                                   dict(start=100.0, end=102.0, text='女性出轨率远高于男性')]}
+        context = dict(work=self.work, duration=120, run_id='run',
+                       topics=[dict(id='T1', title='女性出轨率高吗', content='', notes='')])
+        parts = scan.clipper.search_materials(context, transcript)
+        text = self.files[Path(parts[0])]
+        self.assertIn('程序预筛关键词线索', text)
+        self.assertIn('T1', text)
+        self.assertIn('女性出轨率远高于男性', text)
+
     def test_keyword_hits_surface_repeat_occurrence(self):
         segments = [dict(start=float(n * 20), end=float(n * 20 + 2), text=f'普通闲聊内容第{n}段') for n in range(1, 12)]
         segments[5] = dict(start=100.0, end=102.0, text='女性出轨率远高于男性')

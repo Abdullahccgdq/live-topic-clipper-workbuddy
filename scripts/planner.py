@@ -4,11 +4,68 @@ from __future__ import annotations
 from collections import Counter
 from copy import deepcopy
 import math
+import re
 import unicodedata
 
 from common import ClipError, safe_name
 
-VERSION = '1.1.5'
+VERSION = '1.1.6'
+
+
+def keyword_hits(transcript, topic, limit=12):
+    """Lexical recall aid for one topic across the entire transcript.
+
+    Generates CJK/alphanumeric n-grams from the topic title/content, drops
+    phrases too common to discriminate, and returns the highest-scoring
+    contiguous windows. These are clues for repeated/nested occurrences, not
+    proof; semantic paraphrases without shared words still need reading.
+    """
+    segments = transcript.get('segments', [])
+    if not segments:
+        return []
+    text = ' '.join(str(topic.get(key) or '') for key in ('title', 'content', 'notes'))
+    runs = re.findall(r'[\u4e00-\u9fffA-Za-z0-9]+', text)
+    terms = set()
+    for run in runs:
+        if 2 <= len(run) <= 6:
+            terms.add(run)
+        for size in (2, 3, 4):
+            for index in range(len(run) - size + 1):
+                terms.add(run[index:index + size])
+    if not terms:
+        return []
+    texts = [segment.get('text', '') for segment in segments]
+    total = len(texts)
+    cap = max(3, int(total * 0.005))
+    weighted = {}
+    for term in terms:
+        frequency = sum(1 for line in texts if term in line)
+        if 0 < frequency <= cap:
+            weighted[term] = (math.log((total + 1) / (frequency + 1)) + 0.5) * len(term)
+    windows = []
+    for segment, line in zip(segments, texts):
+        matched = [term for term in weighted if term in line]
+        if not matched:
+            continue
+        score = sum(weighted[term] for term in matched)
+        start, end = float(segment['start']), float(segment['end'])
+        if windows and start - windows[-1]['end'] <= 8.0:
+            window = windows[-1]
+            window['end'] = max(window['end'], end)
+            window['score'] += score
+            window['terms'].update(matched)
+            window['text'] = (window['text'] + ' ' + line)[:400]
+        else:
+            windows.append({'start': start, 'end': end, 'score': score,
+                            'terms': set(matched), 'text': line[:400]})
+    windows.sort(key=lambda row: row['score'], reverse=True)
+    result = []
+    for window in windows[:limit]:
+        top = sorted(window['terms'], key=lambda term: (weighted[term], len(term)), reverse=True)[:5]
+        result.append({'start': round(window['start'], 2), 'end': round(window['end'], 2),
+                       'score': round(window['score'], 1), 'terms': top,
+                       'text': window['text'][:120]})
+    return result
 
 
 def number(value, label):
