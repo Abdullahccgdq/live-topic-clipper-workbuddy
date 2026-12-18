@@ -1,4 +1,4 @@
-# 提取交付格式 · WorkBuddy 1.1.3
+# 提取交付格式 · WorkBuddy 1.1.4
 
 默认仅交付视频和说明。单段用话题原名，多段按原片时间编号，清理文件名非法字符。仅在 job 顶层设置 `"subtitles": true` 时附同名 SRT，不烧录字幕。
 
@@ -29,7 +29,7 @@ plan 使用原视频零点起算的数字秒：`topic_id`、`match_start`、`sta
 
 未配置外录时，copy 复制原音轨，accurate 使用 AAC；原视频无声则不合成声音。有外录时，整段录音先按视频时间轴对齐并优化一次，随后每个片段从该录音的实际视频范围取声，输出只使用替换音轨，不混入原声。
 
-完整外录为单/双声道，自动同步使用多点波形及线性时钟估计；手动同步按用户实测参数。映射为 `external_seconds = scale * video_seconds + offset_seconds`，`scale = 1 + drift_ppm/1e6`。仅测得首尾各不超过 0.1 秒的小缺口允许补齐；大幅缺失拒绝。48 kHz/24 位成品 WAV 可以使用 Extensible 或 RF64，媒体入口由 FFprobe 验证 PCM 格式和时长。
+完整外录为单/双声道，自动同步使用多点波形及线性时钟估计；多段录音逐段用响度包络在整条视频上粗定位后沿自身时间线取锚点。手动同步按用户实测参数，且必须填写 `calibration_source` 说明校准来源。映射为 `external_seconds = scale * video_seconds + offset_seconds`，`scale = 1 + drift_ppm/1e6`。仅测得首尾各不超过 0.1 秒的小缺口允许补齐；大幅缺失拒绝。48 kHz/24 位成品 WAV 可以使用 Extensible 或 RF64，媒体入口由 FFprobe 验证 PCM 格式和时长。
 
 字幕来自已对齐视频时间轴的导入 JSON/SRT 或现有本地 ASR。启用后每个同名 SRT 按实际视频范围截取，并补偿导出视频实测起始时间偏移。未提供词级时间时不伪造：跨切点段落保留原句文本，因此字幕仍可能需要听校。字幕和外录采用同一实际画面范围。
 

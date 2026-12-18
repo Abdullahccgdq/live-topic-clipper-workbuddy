@@ -228,7 +228,8 @@ class ExternalAudioTests(unittest.TestCase):
     def context(self, root, video, info, recording, duration, mode='manual', offset=0, drift=0, max_offset=2.0):
         return {'job': {'video': str(video), 'external_audio': {'path': str(recording),
                         'sync': {'mode': mode, 'offset_seconds': offset, 'drift_ppm': drift,
-                                 'max_offset_seconds': max_offset}},
+                                 'max_offset_seconds': max_offset,
+                                 'calibration_source': 'unit-test fixture measured values'}},
                         'tools': {'ffmpeg': FFMPEG, 'ffprobe': FFPROBE}},
                 'work': root / 'private', 'duration': duration, 'source_info': info,
                 'identity': {'source': fingerprint(video)}}
@@ -348,6 +349,43 @@ class ExternalAudioTests(unittest.TestCase):
         work = root / 'proxy-work'
         with self.assertRaisesRegex(ClipError, 'at least 3'):
             _automatic_sync(context, recording, work, FFMPEG, 2)
+
+    def test_multi_partial_recordings_auto_align_and_fill_gaps(self):
+        root = self.case('multi-partial')
+        rate, duration = 48000, 60.0
+        x = self.signal(duration + 1, rate, seed=909)
+        video, info = self.video(root, x[:round(duration * rate)])
+        specs = [(5.0, 18.0, 0.85, 1.000200), (22.0, 44.0, -1.30, 1.0), (47.0, 58.0, 2.10, 0.999800)]
+        paths = []
+        for index, (v_start, v_end, shift, scale) in enumerate(specs, 1):
+            u = np.arange(round((v_end - v_start - shift) * rate / scale)) / rate
+            v = v_start + shift + scale * u
+            signal = np.interp(v * rate, np.arange(len(x)), x, left=0, right=0)
+            path = root / f'part-{index}.wav'
+            write_wave(path, signal, rate)
+            paths.append(str(path))
+        context = {'job': {'video': str(video), 'external_audio': {'paths': paths},
+                           'tools': {'ffmpeg': FFMPEG, 'ffprobe': FFPROBE}},
+                   'work': root / 'private', 'duration': duration, 'source_info': info,
+                   'identity': {'source': fingerprint(video)}}
+        prepared = prepare_external_audio(context)
+        self.assertEqual(prepared['sync']['mode'], 'multi-auto')
+        self.assertEqual(len(prepared['sync']['sources']), 3)
+        for source in prepared['sync']['sources']:
+            self.assertLessEqual(source['sync']['max_residual_seconds'], 0.040)
+        for t in (10.0, 30.0, 52.0, 20.0):
+            y = read_pcm24(prepared['path'], t, 0.3)
+            a = x[round(t * rate):round(t * rate) + len(y)]
+            self.assertGreater(np.corrcoef(a, y)[0, 1], 0.80)
+
+    def test_manual_sync_requires_calibration_source(self):
+        from audio import _sync_settings
+        with self.assertRaisesRegex(ClipError, 'calibration_source'):
+            _sync_settings({'external_audio': {'path': 'rec.wav', 'sync': {
+                'mode': 'manual', 'offset_seconds': 0.0, 'drift_ppm': 0.0}}})
+        settings = _sync_settings({'external_audio': {'path': 'rec.wav', 'sync': {
+            'mode': 'manual', 'offset_seconds': 0.25, 'drift_ppm': 600, 'calibration_source': '用户实测：剪辑软件对轨'}}})
+        self.assertEqual(settings['calibration_source'], '用户实测：剪辑软件对轨')
 
     def test_unrelated_recording_rejected(self):
         root = self.case('unrelated')

@@ -35,16 +35,17 @@
         "sync": {
           "type": "object", "additionalProperties": false,
           "if":{"required":["mode"],"properties":{"mode":{"const":"manual"}}},
-          "then":{"required":["offset_seconds","drift_ppm"]},
+          "then":{"required":["offset_seconds","drift_ppm","calibration_source"]},
           "properties": {
             "mode": {"enum": ["auto", "manual"], "default": "auto"},
             "offset_seconds": {"type": "number", "default": 0},
             "drift_ppm": {"type": "number", "minimum": -2000, "maximum": 2000, "default": 0},
-            "max_offset_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600, "default": 120}
+            "max_offset_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600, "default": 120},
+            "calibration_source": {"type": "string", "minLength": 1}
           }
         }
       },
-      "$comment": "external_seconds=(1+drift_ppm/1e6)*video_seconds+offset_seconds. Explicit offset/drift require manual. Single path must cover video. Multiple paths use original sound in gaps; auto needs common video/recording waveform."
+      "$comment": "external_seconds=(1+drift_ppm/1e6)*video_seconds+offset_seconds. Explicit offset/drift require manual with calibration_source. Single path must cover video. Multiple paths use original sound in gaps; auto needs common video/recording waveform."
     },
     "transcript": {"type": "string", "minLength": 1},
     "asr": {

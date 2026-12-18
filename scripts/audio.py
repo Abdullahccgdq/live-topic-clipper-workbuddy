@@ -64,8 +64,13 @@ def _sync_settings(job):
         raise ClipError(f'Clock drift exceeds supported +/-{MAX_DRIFT_PPM:g} ppm')
     if not 0 < maximum <= 3600:
         raise ClipError('max_offset_seconds must be >0 and <=3600')
+    calibration = settings.get('calibration_source', '')
+    if mode == 'manual':
+        if not isinstance(calibration, str) or not calibration.strip():
+            raise ClipError('Manual sync requires calibration_source stating who measured offset_seconds/drift_ppm; unverified zero values are not accepted')
+        calibration = calibration.strip()
     return {'mode': mode, 'offset_seconds': offset, 'drift_ppm': drift,
-            'max_offset_seconds': maximum}
+            'max_offset_seconds': maximum, 'calibration_source': calibration}
 
 
 def _run(ffmpeg, args, work, label):
@@ -181,6 +186,169 @@ def _coarse_match(reference, search, np):
     if correlation - alternative < 0.08 or (alternative > 0 and correlation / alternative < 1.15):
         raise ClipError(f'Ambiguous clock-search window (correlation {correlation:.3f}, alternative {alternative:.3f})')
     return found, correlation, alternative, polarity, scale
+
+
+def _locate_recording(video_proxy, external, np, audio_delay, duration, ext_duration, window):
+    """Coarsely locate a partial recording on the video timeline.
+
+    Partial recordings (for example one of several split recorder files) cover only a
+    slice of the video, so anchors cannot be sampled across the whole video timeline.
+    A frame-energy envelope is matched instead of raw waveform: clock drift and
+    different capture chains decorrelate long waveform windows, while the loudness
+    contour of the same live segment stays recognizable. The returned value is an
+    approximate offset in the convention video_seconds = external_seconds + offset.
+    """
+    hop_seconds = 0.05
+    frame = round(PROXY_RATE * hop_seconds)
+
+    def envelope(signal):
+        count = len(signal) // frame
+        if count < 16:
+            return None
+        frames = signal[:count * frame].reshape(count, frame)
+        rms = np.sqrt(np.mean(frames * frames, axis=1))
+        return np.log1p(rms * 100.0)
+
+    video_env, ext_env = envelope(video_proxy), envelope(external)
+    if ext_env is None or video_env is None or len(video_env) < len(ext_env):
+        raise ClipError('Recording is too short or longer than the video for automatic location')
+    reference = ext_env - float(np.mean(ext_env))
+    n = len(reference)
+    energy = float(np.dot(reference, reference))
+    if energy <= 1e-12:
+        raise ClipError('External recording is silent; cannot locate it on the video timeline')
+    size = 1 << (len(video_env) + n - 1).bit_length()
+    cross = np.fft.irfft(np.fft.rfft(video_env, size) * np.conj(np.fft.rfft(reference, size)), size)
+    cross = cross[:len(video_env) - n + 1]
+    sums = np.concatenate(([0.0], np.cumsum(video_env)))
+    sums2 = np.concatenate(([0.0], np.cumsum(video_env * video_env)))
+    local = sums[n:] - sums[:-n]
+    variance = np.maximum(sums2[n:] - sums2[:-n] - local * local / n, 0.0)
+    denominator = np.sqrt(energy * variance)
+    absolute = np.zeros(len(cross))
+    usable = denominator > 1e-12
+    absolute[usable] = np.abs(cross[usable] / denominator[usable])
+    index = int(np.argmax(absolute))
+    best = float(absolute[index])
+    other = absolute.copy()
+    radius = round(1.0 / hop_seconds)
+    other[max(0, index - radius):min(len(other), index + radius + 1)] = 0.0
+    second = float(np.max(other)) if len(other) else 0.0
+    if best < 0.45 or best - second < 0.08 or (second > 0 and best / second < 1.15):
+        raise ClipError('Cannot locate external recording on the video timeline '
+                        f'(envelope correlation {best:.3f}, alternative {second:.3f})')
+    return audio_delay + index * hop_seconds
+
+
+def _automatic_sync_recording(context, audio, ext_duration, work, ffmpeg, maximum):
+    """Align one partial recording: anchors are sampled along the recording itself.
+
+    Returns the same mapping convention as single-recording sync
+    (external_seconds = scale * video_seconds + offset_seconds), with the fitted
+    clock inverted from video = slope * external + intercept.
+    """
+    try:
+        import numpy as np
+    except ImportError as exc:
+        raise ClipError('Automatic audio alignment needs existing numpy; use explicit manual mapping with measured values. No dependency was installed.') from exc
+    info = context['source_info']
+    original = _stream(info, 'audio')
+    if original is None:
+        raise ClipError('Multi-source alignment requires the original video audio for signal matching')
+    duration = float(context['duration'])
+    if duration < 6 or ext_duration < 3:
+        raise ClipError('Automatic alignment requires at least 6 seconds of video and 3 seconds of recording')
+    source = context['job']['video']
+    video_proxy = _read_proxy(_proxy(ffmpeg, source, work, 'video-proxy'), np)
+    external = _read_proxy(_proxy(ffmpeg, audio, work, 'external-proxy'), np)
+    video_origin = _start(_stream(info, 'video'), float(info.get('format', {}).get('start_time', 0)))
+    audio_delay = _start(original, video_origin) - video_origin
+    window = min(2.0, max(1.0, duration / 12.0), max(0.5, ext_duration / 6.0))
+    if window < 0.5:
+        raise ClipError('Recording is too short for automatic alignment')
+    count = round(window * PROXY_RATE)
+    approximate = _locate_recording(video_proxy, external, np, audio_delay, duration, ext_duration, window)
+    margin = 2.0
+    anchors, failures = [], []
+    for proposed in np.linspace(ext_duration * 0.06, ext_duration * 0.94, 7):
+        chosen = None
+        for shift in (0.0, -window * 0.6, window * 0.6):
+            center = float(proposed + shift)
+            start = center - window / 2
+            i = round(start * PROXY_RATE)
+            if start < 0 or start + window > ext_duration or i < 0 or i + count > len(external):
+                continue
+            segment = external[i:i + count]
+            energy = float(np.mean(segment * segment))
+            if energy >= 1e-8 and (chosen is None or energy > chosen[0]):
+                chosen = (energy, center, start, segment)
+        if chosen is None:
+            failures.append({'recording_region_start': float(proposed), 'reason': 'No non-silent window near this region'})
+            continue
+        _, center, start, reference = chosen
+        predicted = center + approximate
+        drift_margin = max(abs(center), abs(predicted)) * MAX_DRIFT_PPM / 1e6
+        lower_seconds = max(0.0, predicted - window / 2 - margin - drift_margin)
+        upper_seconds = min(duration, predicted + window / 2 + margin + drift_margin)
+        lower = max(0, round((lower_seconds - audio_delay) * PROXY_RATE))
+        upper = min(len(video_proxy), round((upper_seconds - audio_delay) * PROXY_RATE))
+        if upper - lower < count:
+            failures.append({'recording_region_start': float(proposed), 'reason': 'Located position leaves the video timeline'})
+            continue
+        try:
+            found, correlation, alternative, polarity, coarse_scale = _coarse_match(reference, video_proxy[lower:upper], np)
+        except ClipError as exc:
+            failures.append({'recording_region_start': float(proposed), 'reason': str(exc)})
+            continue
+        anchors.append({'external_seconds': start + window / 2,
+                        'video_seconds': audio_delay + (lower + found + count * coarse_scale / 2) / PROXY_RATE,
+                        'correlation': correlation, 'alternative_correlation': alternative,
+                        'polarity': polarity, 'window_seconds': window,
+                        'coarse_clock_scale': coarse_scale})
+    if len(anchors) < 3:
+        detail = '; '.join(str(f['reason']) for f in failures[:2])
+        raise ClipError('Automatic synchronization needs at least 3 unique non-silent anchors across the recording'
+                        + (f' ({detail})' if detail else ''))
+    x = np.array([row['external_seconds'] for row in anchors])
+    y = np.array([row['video_seconds'] for row in anchors])
+    slopes = [(y[j] - y[i]) / (x[j] - x[i]) for i in range(len(x)) for j in range(i + 1, len(x))
+              if x[j] - x[i] > max(0.5, ext_duration * 0.15)]
+    if not slopes:
+        raise ClipError('Alignment anchors do not span enough of the recording')
+    slope = float(np.median(slopes))
+    intercept = float(np.median(y - slope * x))
+    residuals = np.abs(y - (slope * x + intercept))
+    keep = residuals <= MAX_RESIDUAL_SECONDS
+    if int(np.sum(keep)) < max(3, len(anchors) - 1):
+        raise ClipError('Automatic synchronization is not linear within 40 ms; recording may contain edits or discontinuities')
+    xk, yk = x[keep], y[keep]
+    if not (float(np.min(xk)) <= ext_duration * 0.25 and float(np.max(xk)) >= ext_duration * 0.75
+            and bool(np.any((xk >= ext_duration * 0.30) & (xk <= ext_duration * 0.70)))):
+        raise ClipError('Automatic alignment lacks verified anchors near the beginning, middle and end of the recording')
+    matrix = np.column_stack((xk, np.ones(len(xk))))
+    slope, intercept = [float(v) for v in np.linalg.lstsq(matrix, yk, rcond=None)[0]]
+    if slope <= 0:
+        raise ClipError('Automatic synchronization produced a non-positive clock ratio')
+    scale = 1.0 / slope
+    drift = (scale - 1.0) * 1e6
+    if abs(drift) > MAX_DRIFT_PPM:
+        raise ClipError(f'Estimated drift {drift:.2f} ppm exceeds supported range')
+    kept, rejected = [], []
+    for i, row in enumerate(anchors):
+        row = dict(row)
+        row['residual_seconds'] = float(y[i] - (slope * x[i] + intercept))
+        (kept if bool(keep[i]) else rejected).append(row)
+    if max(abs(m['residual_seconds']) for m in kept) > MAX_RESIDUAL_SECONDS:
+        raise ClipError('Refitted synchronization residual exceeds 40 ms')
+    offset_seconds = -intercept / slope
+    if abs(offset_seconds) > duration + maximum + MAX_RESIDUAL_SECONDS:
+        raise ClipError('Estimated external recording position falls outside the video timeline')
+    return {'mode': 'auto-partial', 'offset_seconds': offset_seconds, 'drift_ppm': drift, 'scale': scale,
+            'mapping': 'external_seconds = scale * video_seconds + offset_seconds',
+            'measurements': kept, 'rejected_measurements': rejected, 'unmatched_regions': failures,
+            'video_audio_start_offset_seconds': audio_delay, 'proxy_sample_rate': PROXY_RATE,
+            'max_residual_seconds': max(abs(v['residual_seconds']) for v in kept),
+            'verification': 'sampled signal alignment along this recording; not full semantic or listening verification'}
 
 
 def _fit(measurements, duration, np):
@@ -390,7 +558,7 @@ def _prepare_multi_external_audio(context, recordings, work, marker, identity, s
         source_work.mkdir(parents=True, exist_ok=True)
         info = probe_media(recording, ffprobe, source_work / 'logs')
         ext_duration = _duration(info)
-        sync = _automatic_sync(context, str(recording), source_work, ffmpeg, maximum)
+        sync = _automatic_sync_recording(context, str(recording), ext_duration, source_work, ffmpeg, maximum)
         sync['coverage'] = _multi_coverage(sync, ext_duration, duration)
         channels = int(_stream(info, 'audio').get('channels', 0))
         if channels not in {1, 2}:
@@ -425,7 +593,7 @@ def _prepare_multi_external_audio(context, recordings, work, marker, identity, s
     if not segment_paths:
         raise ClipError('No audio segments were produced for multi-source alignment')
     concat_list = work / 'segments.txt'
-    concat_list.write_text(''.join("file '" + p.as_posix().replace("'", "'\\\\''") + "'\\n" for p in segment_paths), encoding='utf-8')
+    concat_list.write_text(''.join("file '" + p.as_posix().replace("'", "'\\\\''") + "'\n" for p in segment_paths), encoding='utf-8')
     raw = work / 'aligned-multi-48k24bit.wav'
     _run(ffmpeg, ['-f', 'concat', '-safe', '0', '-i', concat_list, '-map', '0:a:0',
                    '-ar', str(RATE), '-ac', '2', '-c:a', 'pcm_s24le', '-rf64', 'auto', raw], work, 'concat-multi')
@@ -534,8 +702,8 @@ def prepare_external_audio(context):
         sync = {'mode': 'manual', 'offset_seconds': settings['offset_seconds'],
                 'drift_ppm': settings['drift_ppm'], 'scale': 1 + settings['drift_ppm'] / 1e6,
                 'mapping': 'external_seconds = scale * video_seconds + offset_seconds',
-                'measurements': [], 'calibration_source': 'job configuration; provenance not verified',
-                'verification': 'manual parameters were not independently signal-verified; not a verified user calibration'}
+                'measurements': [], 'calibration_source': settings['calibration_source'],
+                'verification': 'manual parameters come from job calibration_source; not independently signal-verified'}
     coverage = _coverage(sync, external_duration, duration)
     sync['coverage'] = coverage
     n = round(duration * RATE)

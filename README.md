@@ -1,4 +1,4 @@
-# 直播话题剪辑 · WorkBuddy 1.1.3
+# 直播话题剪辑 · WorkBuddy 1.1.4
 
 面向 WorkBuddy 和 Hy4 Flash 的独立技能，基于 live-topic-clipper 2.1.2。按话题表提取多段视频，可替换外录。目标客户端和模型仍需实机验证。
 
@@ -58,7 +58,7 @@ preset/crf 只影响 accurate。字幕、替换音轨和话题说明按实际切
 
 ## 外录同步与优化
 
-支持单个完整录音或多份分段录音。多份录音会分别校准，空缺处使用原视频音轨：
+支持单个完整录音或多份分段录音。多份录音会逐段定位并校准（先用响度包络在整条视频上粗定位，再沿该录音自身时间线取锚点拟合偏移与漂移），空缺处使用原视频音轨：
 
 ```json
 "external_audio": {
@@ -66,14 +66,14 @@ preset/crf 只影响 accurate。字幕、替换音轨和话题说明按实际切
 }
 ```
 
-单个录音仍可使用 `path` 与 `sync`；`manual` 必须同时提供实测 `offset_seconds` 和 `drift_ppm`，程序不会把零值自动称为用户校准。
+单个录音仍可使用 `path` 与 `sync`；`manual` 必须同时提供实测 `offset_seconds`、`drift_ppm` 和 `calibration_source`（谁用什么方法测得），程序不会把零值自动称为用户校准，缺少 `calibration_source` 会被拒绝。
 
 自动同步要求原视频有声音且与外录有共同波形。多点相关估计偏移和线性时钟漂移，要求首、中、尾有效锚点，拒绝静音、周期音、歧义或不一致结果。`max_offset_seconds` 限制视频零点的截距，默认 120 秒，允许大于 0 且不超过 3600 秒。累计搜索包络及窗口内比例搜索支持 ±2000 ppm；最终锚点残差不超过 40 ms。它是抽样信号验证，未采样的中间剪辑仍可能未被发现。
 
 无原声、缺 NumPy 或无法唯一同步时，提供用户实测的手动校准：
 
 ```json
-"sync": {"mode": "manual", "offset_seconds": 0.25, "drift_ppm": 600}
+"sync": {"mode": "manual", "offset_seconds": 0.25, "drift_ppm": 600, "calibration_source": "用户实测：剪辑软件对轨"}
 ```
 
 参数含义：

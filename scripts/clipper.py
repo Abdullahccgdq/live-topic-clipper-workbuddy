@@ -21,7 +21,7 @@ ASR_DEFAULTS = {'device': 'cuda', 'compute_type': None, 'chunk_seconds': 600.0,
                 'context_seconds': 5.0, 'language': 'zh', 'vad_filter': True}
 EXPORT_DEFAULTS = {'mode': 'copy', 'preset': 'fast', 'crf': 18}
 SYNC_DEFAULTS = {'mode': 'auto', 'offset_seconds': 0.0, 'drift_ppm': 0.0,
-                 'max_offset_seconds': 120.0}
+                 'max_offset_seconds': 120.0, 'calibration_source': ''}
 
 
 def emit(event, **fields):
@@ -95,8 +95,11 @@ def load_job(path):
             keys(external, {'path', 'sync'}, 'external_audio')
             sync = external.get('sync', {})
             keys(sync, set(SYNC_DEFAULTS), 'external_audio.sync')
-            if sync.get('mode') == 'manual' and not {'offset_seconds','drift_ppm'} <= sync.keys():
-                raise ClipError('Manual sync requires both measured values')
+            if sync.get('mode') == 'manual':
+                if not {'offset_seconds', 'drift_ppm'} <= sync.keys():
+                    raise ClipError('Manual sync requires both measured values')
+                if not isinstance(sync.get('calibration_source'), str) or not sync['calibration_source'].strip():
+                    raise ClipError('Manual sync requires calibration_source stating who measured offset_seconds/drift_ppm')
             sync = {**SYNC_DEFAULTS, **sync}
             if sync['mode'] not in {'auto', 'manual'}:
                 raise ClipError('external_audio.sync.mode must be auto or manual')
