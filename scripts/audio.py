@@ -22,7 +22,7 @@ PROXY_RATE = 4000
 MAX_DRIFT_PPM = 2000.0
 MAX_RESIDUAL_SECONDS = 0.040
 EDGE_ALLOWANCE_SECONDS = 0.100
-IMPLEMENTATION = 'external-audio-workbuddy-1.0.0-v1'
+IMPLEMENTATION = 'external-audio-workbuddy-1.1.0-multisync-v1'
 
 
 def _number(value, label):
@@ -73,21 +73,21 @@ def _run(ffmpeg, args, work, label):
                         *[str(v) for v in args]], work / 'logs', label)
 
 
-def _proxy(ffmpeg, source, work, label):
+def _proxy(ffmpeg, source, work, label, *, sample_rate=PROXY_RATE, lowpass=1100):
     output = work / (label + '.wav')
     # Strip the audio stream's initial PTS; the stream-to-video offset is applied
     # explicitly when selecting video-relative windows below.
-    filters = ('asetpts=PTS-STARTPTS,highpass=f=90,lowpass=f=1100,'
-               f'aresample={PROXY_RATE}')
+    filters = ('asetpts=PTS-STARTPTS,highpass=f=90,'
+               f'lowpass=f={lowpass},aresample={sample_rate}')
     _run(ffmpeg, ['-i', source, '-map', '0:a:0', '-vn', '-af', filters,
-                  '-ac', '1', '-ar', str(PROXY_RATE), '-c:a', 'pcm_s16le', output], work, label)
+                  '-ac', '1', '-ar', str(sample_rate), '-c:a', 'pcm_s16le', output], work, label)
     return output
 
 
-def _read_proxy(path, np):
+def _read_proxy(path, np, *, sample_rate=PROXY_RATE):
     with wave.open(str(path), 'rb') as stream:
-        if (stream.getnchannels(), stream.getsampwidth(), stream.getframerate()) != (1, 2, PROXY_RATE):
-            raise ClipError('Alignment proxy is not 4 kHz mono PCM16')
+        if (stream.getnchannels(), stream.getsampwidth(), stream.getframerate()) != (1, 2, sample_rate):
+            raise ClipError(f'Alignment proxy is not {sample_rate} Hz mono PCM16')
         return np.frombuffer(stream.readframes(stream.getnframes()), dtype='<i2').astype(np.float64) / 32768.0
 
 
@@ -346,20 +346,147 @@ def _loudness(ffmpeg, audio, work, label):
     return result
 
 
+def _multi_coverage(sync, external_duration, video_duration):
+    scale = float(sync['scale'])
+    offset = float(sync['offset_seconds'])
+    start = max(0.0, -offset / scale)
+    end = min(video_duration, (external_duration - offset) / scale)
+    if end <= start + 0.05:
+        raise ClipError('A recording has no positive verified overlap with the video timeline')
+    return {'video_start_seconds': start, 'video_end_seconds': end,
+            'external_duration_seconds': external_duration,
+            'external_start_seconds': max(0.0, offset + scale * start),
+            'external_end_seconds': min(external_duration, offset + scale * end)}
+
+
+def _multi_segment(ffmpeg, source, output, *, video_start, video_end, sync=None, channels=2,
+                   video_source=False, work=None, label='segment'):
+    if video_source:
+        filters = (f'asetpts=PTS-STARTPTS,atrim=start={video_start:.9f}:end={video_end:.9f},'
+                   f'asetpts=PTS-STARTPTS,aresample={RATE}')
+    else:
+        scale = float(sync['scale'])
+        ext_start = float(sync['offset_seconds']) + scale * video_start
+        ext_end = float(sync['offset_seconds']) + scale * video_end
+        if ext_start < -1e-5 or ext_end <= ext_start:
+            raise ClipError('Invalid mapped recording segment')
+        corrected_rate = max(1, round(RATE * scale))
+        filters = (f'asetpts=PTS-STARTPTS,atrim=start={max(0.0, ext_start):.9f}:end={ext_end:.9f},'
+                   f'asetpts=PTS-STARTPTS,aresample={RATE},asetrate={corrected_rate},'
+                   f'aresample={RATE},asetpts=PTS-STARTPTS')
+    _run(ffmpeg, ['-i', source, '-map', '0:a:0', '-vn', '-af', filters,
+                   '-ar', str(RATE), '-ac', '2', '-c:a', 'pcm_s24le', '-rf64', 'auto', output],
+          work, label)
+
+
+def _prepare_multi_external_audio(context, recordings, work, marker, identity, signature, ffmpeg, ffprobe):
+    duration = float(context['duration'])
+    if not any(s.get('codec_type') == 'audio' for s in context['source_info'].get('streams', [])):
+        raise ClipError('Multi-source synchronization requires the original video audio for signal matching')
+    reports, records = [], []
+    maximum = 3600.0
+    for index, recording in enumerate(recordings, 1):
+        source_work = work / f'recording-{index:03d}'
+        source_work.mkdir(parents=True, exist_ok=True)
+        info = probe_media(recording, ffprobe, source_work / 'logs')
+        ext_duration = _duration(info)
+        sync = _automatic_sync(context, str(recording), source_work, ffmpeg, maximum)
+        sync['coverage'] = _multi_coverage(sync, ext_duration, duration)
+        channels = int(_stream(info, 'audio').get('channels', 0))
+        if channels not in {1, 2}:
+            raise ClipError(f'External recording {recording} must be mono or stereo')
+        records.append({'path': recording, 'info': info, 'duration': ext_duration, 'sync': sync})
+        reports.append({'index': index, 'file': recording.name, 'sync': sync})
+    boundaries = {0.0, duration}
+    for row in records:
+        c = row['sync']['coverage']
+        boundaries.update((c['video_start_seconds'], c['video_end_seconds']))
+    points = sorted(boundaries)
+    segment_dir = work / 'segments'
+    segment_dir.mkdir(parents=True, exist_ok=True)
+    segment_paths = []
+    segment_report = []
+    for number, (start, end) in enumerate(zip(points, points[1:]), 1):
+        if end - start < 0.001:
+            continue
+        chosen = next((row for row in records
+                       if row['sync']['coverage']['video_start_seconds'] <= (start + end) / 2 <= row['sync']['coverage']['video_end_seconds']), None)
+        output = segment_dir / f'{number:04d}.wav'
+        if chosen is None:
+            _multi_segment(ffmpeg, str(context['job']['video']), output, video_start=start, video_end=end,
+                           video_source=True, work=work, label=f'video-gap-{number:04d}')
+            source_name = 'video-original-audio'
+        else:
+            _multi_segment(ffmpeg, str(chosen['path']), output, video_start=start, video_end=end,
+                           sync=chosen['sync'], channels=2, work=work, label=f'external-{number:04d}')
+            source_name = chosen['path'].name
+        segment_paths.append(output)
+        segment_report.append({'start': start, 'end': end, 'source': source_name})
+    if not segment_paths:
+        raise ClipError('No audio segments were produced for multi-source alignment')
+    concat_list = work / 'segments.txt'
+    concat_list.write_text(''.join("file '" + p.as_posix().replace("'", "'\\\\''") + "'\\n" for p in segment_paths), encoding='utf-8')
+    raw = work / 'aligned-multi-48k24bit.wav'
+    _run(ffmpeg, ['-f', 'concat', '-safe', '0', '-i', concat_list, '-map', '0:a:0',
+                   '-ar', str(RATE), '-ac', '2', '-c:a', 'pcm_s24le', '-rf64', 'auto', raw], work, 'concat-multi')
+    n = round(duration * RATE)
+    final = work / 'optimized-aligned-48k24bit.wav'
+    filters = f'aresample={RATE},apad,atrim=end_sample={n},asetpts=PTS-STARTPTS'
+    _run(ffmpeg, ['-i', raw, '-map', '0:a:0', '-vn', '-af', filters, '-map_metadata', '-1',
+                   '-ar', str(RATE), '-ac', '2', '-c:a', 'pcm_s24le', '-rf64', 'auto', final], work, 'render-multi')
+    final_info = probe_media(final, ffprobe, work / 'logs')
+    if _pcm_frames(final_info) != (n, RATE, 2, 'pcm_s24le'):
+        raise ClipError('Multi-source optimized recording has an unexpected sample count or format')
+    if fingerprint(Path(context['job']['video'])) != identity['source'] or any(
+            fingerprint(path) != expected for path, expected in zip(recordings, identity['external_audio'], strict=True)):
+        raise ClipError('Original video or recording changed during multi-source processing; no reusable completion marker written')
+    result_sync = {'mode': 'multi-auto', 'mapping': 'each recording independently signal-aligned; original video audio fills gaps',
+                   'sources': reports, 'segments': segment_report,
+                   'verification': 'each source sampled at beginning, middle and end where available; no listening verification'}
+    report_path = work / 'audio-report.json'
+    result = {'path': str(final), 'fingerprint': fingerprint(final), 'sync': result_sync,
+              'duration': n / RATE, 'report_path': str(report_path), 'sample_rate': RATE,
+              'channels': 2, 'frames': n, 'bits_per_sample': 24}
+    report = {'completed': True, 'identity': identity, 'result': result,
+              'verification': {'full_final_decode': True, 'exact_frames': n,
+                               'input_sampled_fingerprints_unchanged': True,
+                               'source_count': len(records)},
+              'limitations': ['No actual listening verification or guarantee of identical timbre.',
+                              'Overlapping verified sources use the first source in job order.',
+                              'Internal source edits outside sampled windows can remain undetected.']}
+    write_json(report_path, report)
+    write_json(marker, {'signature': signature, 'result': result})
+    return {**result, 'reused': False}
+
+
 def prepare_external_audio(context):
     """Return a cached/created 48k24-bit recording on the video-relative timeline.
 
-    Mapping convention: external_seconds = video_seconds * scale + offset_seconds.
-    A positive offset discards the recording's earlier lead-in. Manual mapping is
-    a user-provided calibration; only auto mapping is independently correlated.
+    Legacy single-recording jobs retain their existing mapping convention:
+    external_seconds = scale * video_seconds + offset_seconds. New multi-source
+    jobs are independently signal-aligned and use original video audio for gaps.
     """
     job = context['job']
     config = job.get('external_audio')
-    if not isinstance(config, dict) or not config.get('path'):
-        raise ClipError('external_audio.path must name an existing recording')
-    audio = Path(config['path']).expanduser().resolve(strict=True)
+    if not isinstance(config, dict):
+        raise ClipError('external_audio must be an object')
+    multi = config.get('paths') is not None
+    if multi:
+        if 'path' in config:
+            raise ClipError('Use external_audio.paths for multi-source jobs; do not mix path and paths')
+        raw_paths = config.get('paths')
+        if not isinstance(raw_paths, list) or not raw_paths or any(not isinstance(v, str) or not v for v in raw_paths):
+            raise ClipError('external_audio.paths must be a non-empty list of absolute recording paths')
+        recordings = [Path(v).expanduser().resolve(strict=True) for v in raw_paths]
+        if any(not p.is_absolute() for p in recordings) or len({str(p).casefold() for p in recordings}) != len(recordings):
+            raise ClipError('external_audio.paths must contain unique absolute paths')
+        settings = {'mode': 'multi-auto', 'alignment': 'independent signal match; no manual calibration'}
+    else:
+        if not config.get('path'):
+            raise ClipError('external_audio.path must name an existing recording')
+        recordings = [Path(config['path']).expanduser().resolve(strict=True)]
+        settings = _sync_settings(job)
     video = Path(job['video']).expanduser().resolve(strict=True)
-    settings = _sync_settings(job)
     duration = _number(context['duration'], 'Video duration')
     if duration <= 0:
         raise ClipError('Video duration must be positive')
@@ -367,11 +494,13 @@ def prepare_external_audio(context):
     marker = work / 'complete.json'
     ffmpeg = tool_path(job['tools']['ffmpeg'])
     ffprobe = tool_path(job['tools']['ffprobe'])
-    source_fp, audio_fp = fingerprint(video), fingerprint(audio)
+    source_fp = fingerprint(video)
+    audio_fps = [fingerprint(path) for path in recordings]
+    external_identity = audio_fps if multi else audio_fps[0]
     if source_fp != context['identity']['source']:
         raise ClipError('Video source changed before external audio preparation')
     identity = {'implementation': IMPLEMENTATION, 'code_sha256': full_sha256(__file__),
-                'source': source_fp, 'external_audio': audio_fp, 'sync': settings,
+                'source': source_fp, 'external_audio': external_identity, 'sync': settings,
                 'video_duration': duration, 'source_info': context['source_info'],
                 'ffmpeg': fingerprint(ffmpeg), 'ffprobe': fingerprint(ffprobe)}
     signature = json_hash(identity)
@@ -383,13 +512,17 @@ def prepare_external_audio(context):
         path = Path(result.get('path', ''))
         if path.parent != work or not path.is_file() or fingerprint(path) != result.get('fingerprint'):
             raise ClipError('Prepared external audio changed or is missing; retain it and use a new output_dir')
-        if fingerprint(video) != source_fp or fingerprint(audio) != audio_fp:
+        if fingerprint(video) != source_fp or [fingerprint(p) for p in recordings] != audio_fps:
             raise ClipError('Input changed while checking the external audio cache')
         return {**result, 'reused': True}
     if work.exists() and any(work.iterdir()):
         raise ClipError('Incomplete external audio artifacts retained; use a new output_dir instead of overwriting them')
     work.mkdir(parents=True, exist_ok=True)
     write_json(work / 'identity.json', {'signature': signature, 'identity': identity})
+    if multi:
+        return _prepare_multi_external_audio(context, recordings, work, marker, identity, signature, ffmpeg, ffprobe)
+    audio = recordings[0]
+    audio_fp = audio_fps[0]
     info = probe_media(audio, ffprobe, work / 'logs')
     external_duration = _duration(info)
     channels = int(_stream(info, 'audio').get('channels', 0))
@@ -401,7 +534,8 @@ def prepare_external_audio(context):
         sync = {'mode': 'manual', 'offset_seconds': settings['offset_seconds'],
                 'drift_ppm': settings['drift_ppm'], 'scale': 1 + settings['drift_ppm'] / 1e6,
                 'mapping': 'external_seconds = scale * video_seconds + offset_seconds',
-                'measurements': [], 'verification': 'explicit user calibration; not automatically signal-verified'}
+                'measurements': [], 'calibration_source': 'job configuration; provenance not verified',
+                'verification': 'manual parameters were not independently signal-verified; not a verified user calibration'}
     coverage = _coverage(sync, external_duration, duration)
     sync['coverage'] = coverage
     n = round(duration * RATE)

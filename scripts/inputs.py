@@ -15,7 +15,7 @@ from common import ClipError, json_hash, read_json
 
 TIMELINE = "seconds from original video start"
 TIMELINE_ALIASES = {TIMELINE, "seconds from video start"}
-_SEGMENT_TOLERANCE = 0.025
+_MIN_CUE_SECONDS = 0.001
 _WORD_TOLERANCE = 0.05
 _ALIASES = {
     "id": ("id", "topic_id", "编号", "话题id", "话题编号"),
@@ -179,8 +179,11 @@ def _normalise_segments(segments, duration):
         if not isinstance(segment, dict) or not isinstance(segment.get("text"), str) or not segment["text"].strip():
             raise ClipError(f"{label} needs nonempty text")
         start, end = _number(segment.get("start"), f"{label} start"), _number(segment.get("end"), f"{label} end")
-        if not 0 <= start < end or end > duration + _SEGMENT_TOLERANCE:
-            raise ClipError(f"{label} must satisfy 0 <= start < end <= source duration (+25 ms tolerance)")
+        if not 0 <= start < end <= duration:
+            raise ClipError(f"{label} must satisfy 0 <= start < end <= source duration ({duration}s). Check source alignment")
+        # Test before deduplication so repeated clamped cues cannot disappear.
+        if end - start <= _MIN_CUE_SECONDS + 1e-9:
+            raise ClipError(f"{label} lasts 1 ms or less. Check alignment and regenerate timestamps without clamping")
         entry = deepcopy(segment)
         entry.update(start=start, end=end)
         if "avg_logprob" in entry:
@@ -198,7 +201,7 @@ def _normalise_segments(segments, duration):
                 if not isinstance(text, str) or not text.strip():
                     raise ClipError(f"{label} word needs text/word")
                 ws, we = _number(word.get("start"), f"{label} word start"), _number(word.get("end"), f"{label} word end")
-                if not 0 <= ws <= we or ws < start - _WORD_TOLERANCE or we > end + _WORD_TOLERANCE or we > duration + _SEGMENT_TOLERANCE:
+                if not 0 <= ws <= we or ws < start - _WORD_TOLERANCE or we > end + _WORD_TOLERANCE or we > duration:
                     raise ClipError(f"{label} word timings exceed its real segment/source range")
                 for key in ("probability", "prob"):
                     if key in word:

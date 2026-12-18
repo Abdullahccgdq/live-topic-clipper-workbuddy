@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import time
 import wave
+import shutil
 
 from common import (ClipError, clock, confined, fingerprint, full_sha256, json_hash,
                     probe_media, read_json, run_command, tool_path, write_json, write_text)
@@ -81,19 +82,31 @@ def load_job(path):
     job['export'] = settings
     if 'external_audio' in data:
         external = data['external_audio']
-        keys(external, {'path', 'sync'}, 'external_audio')
-        sync = external.get('sync', {})
-        keys(sync, set(SYNC_DEFAULTS), 'external_audio.sync')
-        sync = {**SYNC_DEFAULTS, **sync}
-        if sync['mode'] not in {'auto', 'manual'}:
-            raise ClipError('external_audio.sync.mode must be auto or manual')
-        for field in ('offset_seconds', 'drift_ppm', 'max_offset_seconds'):
-            sync[field] = number(sync[field], 'external_audio.sync.' + field)
-        if not 0 < sync['max_offset_seconds'] <= 3600 or abs(sync['drift_ppm']) > 2000:
-            raise ClipError('Sync search must be 0..3600 seconds and absolute drift <=2000 ppm')
-        if sync['mode'] == 'auto' and (sync['offset_seconds'] or sync['drift_ppm']):
-            raise ClipError('Explicit offset/drift require sync.mode manual')
-        job['external_audio'] = {'path': str(resolve(external.get('path'), base, 'external_audio.path', file=True)), 'sync': sync}
+        if isinstance(external, dict) and 'paths' in external:
+            keys(external, {'paths'}, 'external_audio')
+            values = external['paths']
+            if not isinstance(values, list) or len(values) < 2:
+                raise ClipError('Provide at least two recordings in external_audio.paths')
+            recordings = [resolve(v, base, 'external_audio.paths', file=True) for v in values]
+            if len(set(recordings)) != len(recordings):
+                raise ClipError('Duplicate external recording')
+            job['external_audio'] = {'paths': list(map(str, recordings))}
+        else:
+            keys(external, {'path', 'sync'}, 'external_audio')
+            sync = external.get('sync', {})
+            keys(sync, set(SYNC_DEFAULTS), 'external_audio.sync')
+            if sync.get('mode') == 'manual' and not {'offset_seconds','drift_ppm'} <= sync.keys():
+                raise ClipError('Manual sync requires both measured values')
+            sync = {**SYNC_DEFAULTS, **sync}
+            if sync['mode'] not in {'auto', 'manual'}:
+                raise ClipError('external_audio.sync.mode must be auto or manual')
+            for field in ('offset_seconds', 'drift_ppm', 'max_offset_seconds'):
+                sync[field] = number(sync[field], 'external_audio.sync.' + field)
+            if not 0 < sync['max_offset_seconds'] <= 3600 or abs(sync['drift_ppm']) > 2000:
+                raise ClipError('Sync search must be 0..3600 seconds and absolute drift <=2000 ppm')
+            if sync['mode'] == 'auto' and (sync['offset_seconds'] or sync['drift_ppm']):
+                raise ClipError('Explicit offset/drift require sync.mode manual')
+            job['external_audio'] = {'path': str(resolve(external.get('path'), base, 'external_audio.path', file=True)), 'sync': sync}
     if 'transcript' in data and 'asr' in data:
         raise ClipError('Choose either transcript import or asr, not both')
     if data.get('transcript') is not None:
@@ -129,7 +142,8 @@ def open_run(job_path):
                 'tools': {name: fingerprint(value) for name, value in job['tools'].items()},
                 'code': {p.name: full_sha256(p) for p in sorted(SCRIPTS.glob('*.py'))}}
     if 'external_audio' in job:
-        identity['external_audio'] = fingerprint(job['external_audio']['path'])
+        ext = job['external_audio']
+        identity['external_audio'] = ([fingerprint(v) for v in ext['paths']] if 'paths' in ext else fingerprint(ext['path']))
     if 'transcript' in job:
         identity['transcript_sha256'] = full_sha256(job['transcript'])
     run_id = json_hash(identity)
@@ -149,11 +163,14 @@ def open_run(job_path):
 
 def verify_inputs(context, *, full_sample=True):
     """Sample source ends once per phase; per clip use only file size/mtime."""
-    paths = [('source', context['job']['video'])]
-    if 'external_audio' in context['job']:
-        paths.append(('external_audio', context['job']['external_audio']['path']))
-    for key, path in paths:
-        expected = context['identity'][key]
+    identity = context['identity']
+    paths = [(identity['source'], context['job']['video'])]
+    ext = context['job'].get('external_audio', {})
+    if 'paths' in ext:
+        paths.extend(zip(identity['external_audio'], ext['paths'], strict=True))
+    elif ext:
+        paths.append((identity['external_audio'], ext['path']))
+    for expected, path in paths:
         stat = Path(path).stat()
         if stat.st_size != expected['size'] or stat.st_mtime_ns != expected['mtime_ns']:
             raise ClipError(f'Input changed while working: {path}')
@@ -313,7 +330,9 @@ def description(context, topic_id, plan, completed):
     topic = next(t for t in context['topics'] if t['id'] == topic_id)
     clips = [c for c in plan['clips'] if c['topic_id'] == topic_id]
     if 'external_audio' in context['job']:
-        audio_source = f'外部录音（{Path(context["job"]["external_audio"]["path"]).name}）'
+        ext = context['job']['external_audio']
+        audio_source = ('分段外录，空缺处使用视频原声（' + '、'.join(Path(v).name for v in ext['paths']) + '）'
+                        if 'paths' in ext else f'外部录音（{Path(ext["path"]).name}）')
     elif any(s.get('codec_type') == 'audio' for s in context['source_info']['streams']):
         audio_source = '原视频音轨'
     else:
@@ -402,6 +421,25 @@ def check_delivery(context, plan, mode='time'):
             'external_audio_replaced': 'external_audio' in context['job']}
 
 
+def require_space(directory, estimate):
+    # Variable bitrate and competing NAS clients make this a preflight estimate.
+    free = shutil.disk_usage(directory).free
+    need = int(estimate * 1.20) + 256 * 1024**2
+    if free < need:
+        raise ClipError(f'Insufficient disk space at {directory}: {free} free, estimated {need} bytes needed. Preserve existing outputs.')
+    return {'free_bytes': free, 'required_bytes': need}
+
+
+def pending_bytes(context, root, clips):
+    rate = context['identity']['source']['size'] / context['duration']
+    copy = context['job']['export']['mode'] == 'copy'
+    rate = (rate if copy else max(rate, 1_000_000)) + 40000
+    for clip in clips:
+        target = confined(root, clip['folder']) / (clip['file_stem'] + '.mov')
+        seconds = min(context['duration'], clip['end'] - clip['start'] + (60 if copy else 0))
+        yield 0 if target.exists() else int(seconds * rate)
+
+
 def export_plan(context, plan):
     work, job = context['work'], context['job']
     root = Path(job['output_dir']) / '交付'
@@ -417,8 +455,15 @@ def export_plan(context, plan):
     write_json(export_work / 'plan.json', plan)
     transcript, results = current_transcript(context), []
     external = ensure_external(context) if plan['clips'] else None
+    sizes = list(pending_bytes(context, root, plan['clips']))
+    remaining = sum(sizes)
+    if remaining:
+        emit('space_preflight', **require_space(root, remaining))
     tick = time.perf_counter()
-    for clip in plan['clips']:
+    for clip, estimate in zip(plan['clips'], sizes, strict=True):
+        if estimate:
+            require_space(root, remaining)
+            remaining -= estimate
         verify_inputs(context, full_sample=False)
         result = export_clip(source=Path(job['video']), source_info=context['source_info'], clip=clip,
                              ffmpeg=job['tools']['ffmpeg'], ffprobe=job['tools']['ffprobe'],

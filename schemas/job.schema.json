@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:live-topic-clipper-workbuddy:job:v1.0.0",
-  "title": "live-topic-clipper-workbuddy 1.0.0 job",
+  "$id": "urn:live-topic-clipper-workbuddy:job:v1.1.0",
+  "title": "live-topic-clipper-workbuddy 1.1.0 job",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "project_id", "video", "topics", "output_dir"],
@@ -28,11 +28,14 @@
       }
     },
     "external_audio": {
-      "type": "object", "additionalProperties": false, "required": ["path"],
+      "type": "object", "additionalProperties": false, "oneOf": [{"required":["path"]}, {"required":["paths"], "not":{"required":["sync"]}}],
       "properties": {
+        "paths": {"type":"array", "minItems":2, "uniqueItems":true, "items":{"type":"string", "minLength":1}},
         "path": {"type": "string", "minLength": 1},
         "sync": {
           "type": "object", "additionalProperties": false,
+          "if":{"required":["mode"],"properties":{"mode":{"const":"manual"}}},
+          "then":{"required":["offset_seconds","drift_ppm"]},
           "properties": {
             "mode": {"enum": ["auto", "manual"], "default": "auto"},
             "offset_seconds": {"type": "number", "default": 0},
@@ -41,7 +44,7 @@
           }
         }
       },
-      "$comment": "external_seconds=(1+drift_ppm/1e6)*video_seconds+offset_seconds. Explicit offset/drift require manual. Audio must cover the video; auto needs common video/recording waveform."
+      "$comment": "external_seconds=(1+drift_ppm/1e6)*video_seconds+offset_seconds. Explicit offset/drift require manual. Single path must cover video. Multiple paths use original sound in gaps; auto needs common video/recording waveform."
     },
     "transcript": {"type": "string", "minLength": 1},
     "asr": {

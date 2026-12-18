@@ -96,7 +96,7 @@ class ScanTests(unittest.TestCase):
     def test_reject_bad_intervals(self):
         self.call(self.first)
         self.call(self.second)
-        for clips in [[dict(self.clip, start=1178)], [dict(self.clip, next_topic_start=1235)],
+        for clips in [[dict(self.clip, start=1200)], [dict(self.clip, next_topic_start=1235)],
                       [dict(self.clip, topic_id='A')], [self.clip]*2, [{}], None]:
             self.call(dict(self.a, clips=clips), True)
         self.assertEqual(self.call()['completed'], 2)
@@ -109,6 +109,22 @@ class ScanTests(unittest.TestCase):
         done = self.call(dict(self.b, clips=[self.clip]))
         self.assertEqual(done['clips'], 3)
         self.assertEqual(done['not_found_topic_ids'], [])
+
+    def test_repeat_nested_review_and_long_call(self):
+        self.assertIn('nested', self.call()['instruction'])
+        self.call(dict(self.first, candidates=[dict(topic_id='A', match_start=65),
+                                               dict(topic_id='A', match_start=1199)]))
+        review = self.call(dict(self.second, candidates=[]))
+        self.assertEqual(review['parts_without_hits'], [2])
+        self.assertEqual(len(review['candidates']), 2)
+        self.assertIn('A-B-A', review['instruction'])
+        outer = dict(start=5, match_start=65, next_topic_start=100)
+        nested = self.call(dict(self.a, clips=[outer, self.clip]))
+        self.assertEqual(nested['parts_without_hits'], [1, 2])
+        self.assertEqual(nested['prior_clips'][0], dict(outer, topic_id='A'))
+        self.assertEqual(nested, self.call())
+        done = self.call(dict(self.b, clips=[dict(start=70, match_start=75, next_topic_start=85)]))
+        self.assertEqual([row['topic_id'] for row in self.files[Path(done['plan'])]['clips']], ['A', 'B', 'A'])
 
     def test_damaged_history(self):
         self.call(self.first)

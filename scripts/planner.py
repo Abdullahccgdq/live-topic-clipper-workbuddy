@@ -8,7 +8,7 @@ import unicodedata
 
 from common import ClipError, safe_name
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 
 
 def number(value, label):
@@ -90,8 +90,7 @@ def make_plan(data, topics, duration, run_id):
         end = duration if next_start is None else number(next_start, f'{label}.next_topic_start')
         if not 0 <= start <= match < end <= duration:
             raise ClipError(f'{label} must satisfy 0 <= start <= match_start < end <= source duration')
-        if match - start > 20.0 + 1e-6:
-            raise ClipError(f'{label} lead-in exceeds the preceding 20 seconds')
+        # A related call opening may predate the default 20-second context window.
         identity = (identifier, start, end)
         if identity in duplicates:
             raise ClipError(f'Duplicate extraction for {identifier} at {start}--{end}')
@@ -151,4 +150,5 @@ def context_at(transcript, at, duration):
     start, end = max(0.0, at - 20.0), min(duration, at + 30.0)
     return {'match_start': at, 'preceding_window': {'start': start, 'end': at},
             'context_start': start, 'context_end': end,
+            'previous_context_at': start if start > 0 else None,
             'segments': [deepcopy(s) for s in transcript['segments'] if s['start'] < end and s['end'] > start]}

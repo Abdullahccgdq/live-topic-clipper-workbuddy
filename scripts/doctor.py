@@ -22,7 +22,7 @@ def inspect(job=None):
             _, cfg = load_job(job)
             tools = cfg['tools']
             load_topics(Path(cfg['topics']))
-            if cfg.get('external_audio',{}).get('sync',{}).get('mode') == 'auto' and not modules['numpy']:
+            if 'external_audio' in cfg and cfg['external_audio'].get('sync',{}).get('mode','auto') == 'auto' and not modules['numpy']:
                 errors.append('Automatic sync requires numpy')
             if 'asr' in cfg:
                 code = 'import sys,numpy,faster_whisper;sys.exit(int(sys.version_info < (3,10)))'

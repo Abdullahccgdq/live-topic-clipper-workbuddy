@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import unittest
 import uuid
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -74,11 +75,16 @@ class PlanTests(unittest.TestCase):
                 with self.assertRaises(ClipError):
                     make_plan(data, TOPICS, 120, 'test-run')
 
-    def test_more_than_twenty_second_lead_in_rejected(self):
+    def test_trace_related_call_across_context_windows(self):
         data = sample_plan()
-        data['clips'][0]['match_start'] = 40
-        with self.assertRaisesRegex(ClipError, '20 seconds'):
-            make_plan(data, TOPICS, 120, 'test-run')
+        data['clips'][0]['match_start'] = 65
+        self.assertEqual(make_plan(data, TOPICS, 120, 'test-run')['clips'][0]['start'], 15)
+        at, windows = 65, []
+        while at is not None and len(windows) < 5:
+            view = context_at({'segments': []}, at, 120)
+            windows.append(view['context_start'])
+            at = view['previous_context_at']
+        self.assertEqual(windows, [45, 25, 5, 0])
 
     def test_duplicate_same_topic_range_rejected(self):
         data = sample_plan()
@@ -121,6 +127,31 @@ class PlanTests(unittest.TestCase):
     def test_portable_folder_collision_rejected(self):
         with self.assertRaisesRegex(ClipError, 'collide'):
             topic_folders([{'id': 'a', 'title': 'X'}, {'id': 'A', 'title': 'x'}])
+
+
+class TranscriptBoundsTests(unittest.TestCase):
+    def test_srt_stack_and_past_end(self):
+        cue = '02:21:22,474 --> 02:21:22,475\n内容\n\n'
+        for raw, duration, error in [(cue * 9, 8500, '1 ms'), (cue, 8482.474, 'source duration'),
+                                     ('00:00:00,500 --> 00:00:01,001\n话题', 1, 'source duration')]:
+            with patch('inputs._input_file', return_value=Path('input.srt')), patch.object(Path, 'read_text', return_value=raw):
+                with self.assertRaisesRegex(ClipError, error):
+                    load_transcript('input.srt', duration)
+
+    def test_json_segment_and_word_bounds(self):
+        for row in [dict(start=0, end=1.001), dict(start=0.1, end=0.101),
+                    dict(start=0, end=1, words=[dict(start=0, end=1.001, word='x')])]:
+            with patch('inputs._input_file', return_value=Path('input.json')), patch('inputs.read_json', return_value=[dict(row, text='x')]):
+                with self.assertRaises(ClipError):
+                    load_transcript('input.json', 1)
+
+    def test_normal_overlaps_and_exact_deduplication(self):
+        a = dict(start=0, end=1, text='A')
+        b = dict(start=0.998, end=1, text='B')
+        with patch('inputs._input_file', return_value=Path('input.json')), patch('inputs.read_json', return_value=[b, a, a]):
+            result = load_transcript('input.json', 1)
+        self.assertEqual(result['removed_exact_duplicates'], 1)
+        self.assertEqual([row['text'] for row in result['segments']], ['A', 'B'])
 
 
 class InputAndASRTests(unittest.TestCase):

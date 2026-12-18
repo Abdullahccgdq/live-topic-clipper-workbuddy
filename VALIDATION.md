@@ -1,4 +1,4 @@
-# WorkBuddy 1.0.0 验证范围
+# WorkBuddy 1.1.0 验证范围
 
 Windows、Python 3.12.14、本地 FFmpeg 和 FFprobe。82 项测试通过，无错误、失败或跳过。安装有 NumPy 和 openpyxl 的环境可在包根目录运行 `python -B -m unittest discover -s tests -v`。测试产物保留于 .validation，不打包。
 

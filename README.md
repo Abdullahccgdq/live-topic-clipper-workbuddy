@@ -1,4 +1,4 @@
-# 直播话题剪辑 · WorkBuddy 1.0.0
+# 直播话题剪辑 · WorkBuddy 1.1.0
 
 面向 WorkBuddy 和 Hy4 Flash 的独立技能，基于 live-topic-clipper 2.1.2。按话题表提取多段视频，可替换外录。目标客户端和模型仍需实机验证。
 
@@ -58,14 +58,15 @@ preset/crf 只影响 accurate。字幕、替换音轨和话题说明按实际切
 
 ## 外录同步与优化
 
-参考 `examples/job.external-audio.json`：
+支持单个完整录音或多份分段录音。多份录音会分别校准，空缺处使用原视频音轨：
 
 ```json
 "external_audio": {
-  "path": "完整外录.wav",
-  "sync": {"mode": "auto", "max_offset_seconds": 120}
+  "paths": ["第一段.wav", "第二段.wav", "第三段.wav"]
 }
 ```
+
+单个录音仍可使用 `path` 与 `sync`；`manual` 必须同时提供实测 `offset_seconds` 和 `drift_ppm`，程序不会把零值自动称为用户校准。
 
 自动同步要求原视频有声音且与外录有共同波形。多点相关估计偏移和线性时钟漂移，要求首、中、尾有效锚点，拒绝静音、周期音、歧义或不一致结果。`max_offset_seconds` 限制视频零点的截距，默认 120 秒，允许大于 0 且不超过 3600 秒。累计搜索包络及窗口内比例搜索支持 ±2000 ppm；最终锚点残差不超过 40 ms。它是抽样信号验证，未采样的中间剪辑仍可能未被发现。
 
@@ -100,7 +101,7 @@ external_seconds = (1 + drift_ppm / 1000000) * video_seconds + offset_seconds
 }
 ```
 
-所有时间从原视频零点起算。`0 <= start <= match_start < end <= 视频时长`，前移不超过 20 秒。`next_topic_start: null` 表示原视频物理末尾。不要添加 evidence、coverage、status、reason 或输出路径；不能因转写空白而臆造未找到话题。
+所有时间从原视频零点起算。`0 <= start <= match_start < end <= 视频时长`；20 秒只是默认回看窗口，同一来电或连续陈述可继续追溯开场。`next_topic_start: null` 表示原视频物理末尾。不要添加 evidence、coverage、status、reason 或输出路径；不能因转写空白而臆造未找到话题。
 
 ## 交付与续跑
 

@@ -28,5 +28,5 @@
       "uniqueItems": true
     }
   },
-  "$comment": "Times are finite source-relative seconds. The controller additionally enforces start <= match_start, match_start - start <= 20, next_topic_start > start, and no duplicate same-topic ranges."
+  "$comment": "Times are finite source-relative seconds. The controller additionally enforces start <= match_start, next_topic_start > start, and no duplicate same-topic ranges."
 }
