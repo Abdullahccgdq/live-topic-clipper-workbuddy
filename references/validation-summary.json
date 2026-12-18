@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "python": "3.11.9",
   "passed": true,
   "tests_run": 86,
@@ -15,7 +15,7 @@
     "scripts/inputs.py": "ec7e1149ceefc36fc92c08e34075a27c7ac3c27368f9a7d7a2f33586a9f4d9f7",
     "scripts/media.py": "dbbf974b6bd0734515ecac4d5a02674c63e55dfc1365eeebfe980ffa7a1e32d4",
     "scripts/package_skill.py": "0496e9a64b67d05e1e7a06fd3ed242d6ab2689ec0054fdf673c4e612a7d346c3",
-    "scripts/planner.py": "aa851c02f8ce1f3f4d5144e24e3bb247eaf99e1532b941e0cd4f1037e22652ca",
+    "scripts/planner.py": "d7abe12f7610caf014dbaf09fc9025c51f7992eb0992d8f284329604c31ad90a",
     "scripts/scan.py": "f71a0a2b4b60e0fc6ec049a83231ec5c6d9c1539ddd6e61b0332cd90800e8b56",
     "tests/test_audio.py": "e950b1b08036d67414d6e1f231fb4d18ec80611b0b322ffd3615a1d59ef34497",
     "tests/test_controller.py": "e4569c89752c3c34ab9911d53aef8c821245a2a0fb2e8da020b8616124e5d85b",
