@@ -58,9 +58,15 @@ class ScanTests(unittest.TestCase):
         else:
             return json.loads(out.getvalue())
 
+    def audit_skip(self, prompt):
+        self.assertEqual(prompt['phase'], 'audit')
+        entries = [dict(id=row['id'], decision='skip', reason='no listed topic matches')
+                   for row in prompt['candidates']]
+        return self.call(dict(run_id='run', audit=entries))
+
     def test_materials_resume_and_plan(self):
         start = self.call()
-        self.assertEqual((start['part'], start['end'], start['total']), (1,1200,4))
+        self.assertEqual((start['part'], start['end'], start['total']), (1,1200,5))
         second = self.call(self.first)
         self.assertEqual(second, self.call())
         self.assertEqual(second, self.call(self.first))
@@ -71,7 +77,9 @@ class ScanTests(unittest.TestCase):
         for path in current['materials']:
             self.assertIn('boundary', self.files[Path(path)])
         self.assertEqual(self.call(self.a)['topic_id'], 'B')
-        done = self.call(self.b)
+        prompt = self.call(self.b)
+        self.assertEqual(prompt['phase'], 'audit')
+        done = self.audit_skip(prompt)
         self.assertEqual(done, self.call())
         self.assertEqual(done, self.call(self.b))
         self.assertEqual(done['phase'], 'done')
@@ -106,7 +114,8 @@ class ScanTests(unittest.TestCase):
         self.call(dict(self.second, candidates=[]))
         self.call(dict(self.a, clips=[dict(self.clip, next_topic_start=None),
                                      dict(start=1, match_start=3, next_topic_start=6)]))
-        done = self.call(dict(self.b, clips=[self.clip]))
+        prompt = self.call(dict(self.b, clips=[self.clip]))
+        done = self.audit_skip(prompt)
         self.assertEqual(done['clips'], 3)
         self.assertEqual(done['not_found_topic_ids'], [])
 
@@ -148,8 +157,34 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(nested['parts_without_hits'], [1, 2])
         self.assertEqual(nested['prior_clips'][0], dict(outer, topic_id='A'))
         self.assertEqual(nested, self.call())
-        done = self.call(dict(self.b, clips=[dict(start=70, match_start=75, next_topic_start=85)]))
+        prompt = self.call(dict(self.b, clips=[dict(start=70, match_start=75, next_topic_start=85)]))
+        done = self.audit_skip(prompt)
         self.assertEqual([row['topic_id'] for row in self.files[Path(done['plan'])]['clips']], ['A', 'B', 'A'])
+
+    def test_audit_reviews_candidates_and_adds_clip(self):
+        self.transcript = {'segments': [dict(start=600.0, end=602.0, text='女性出轨率远高于男性')]}
+        self.context['topics'] = [dict(id='A', title='A', notes='', content=''),
+                                  dict(id='B', title='女性出轨率', notes='', content='')]
+        self.first = dict(run_id='run', part=1, candidates=[dict(topic_id='A', match_start=1199)])
+        self.second = dict(run_id='run', part=2, candidates=[])
+        self.a = dict(run_id='run', topic_id='A', clips=[self.clip])
+        self.b = dict(run_id='run', topic_id='B', clips=[])
+        for item in [self.first, self.second, self.a, self.b]:
+            prompt = self.call(item)
+        self.assertEqual(prompt['phase'], 'audit')
+        self.assertEqual(len(prompt['candidates']), 1)
+        row = prompt['candidates'][0]
+        self.assertEqual((row['kind'], row['topic_id']), ('hit', 'B'))
+        self.assertIn('女性出轨率', row['text'])
+        self.assertIn('bulk-skip', prompt['instruction'])
+        self.call(dict(run_id='run', audit=[]), True)
+        self.call(dict(run_id='run', audit=[dict(id=row['id'], decision='skip', reason=' ')]), True)
+        done = self.call(dict(run_id='run', audit=[dict(id=row['id'], decision='include', topic_id='B',
+                                                         match_start=600.0, start=595.0, next_topic_start=610.0)]))
+        self.assertEqual(done['phase'], 'done')
+        clips = self.files[Path(done['plan'])]['clips']
+        self.assertEqual([(c['topic_id'], c['start'], c['next_topic_start']) for c in clips],
+                         [('B', 595.0, 610.0), ('A', 1190.0, 1202.0)])
 
     def test_damaged_history(self):
         self.call(self.first)
@@ -162,6 +197,8 @@ class ScanTests(unittest.TestCase):
     def test_plan_recovery_and_conflict(self):
         for item in [self.first, self.second, self.a, self.b]:
             result = self.call(item)
+        self.assertEqual(result['phase'], 'audit')
+        result = self.audit_skip(result)
         path = Path(result['plan'])
         del self.files[path]
         self.assertEqual(self.call(), result)

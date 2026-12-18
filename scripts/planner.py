@@ -9,7 +9,7 @@ import unicodedata
 
 from common import ClipError, safe_name
 
-VERSION = '1.1.6'
+VERSION = '1.1.7'
 
 
 def keyword_hits(transcript, topic, limit=12):
@@ -38,13 +38,13 @@ def keyword_hits(transcript, topic, limit=12):
     total = len(texts)
     cap = max(3, int(total * 0.005))
     weighted = {}
-    for term in terms:
+    for term in sorted(terms):
         frequency = sum(1 for line in texts if term in line)
         if 0 < frequency <= cap:
             weighted[term] = (math.log((total + 1) / (frequency + 1)) + 0.5) * len(term)
     windows = []
     for segment, line in zip(segments, texts):
-        matched = [term for term in weighted if term in line]
+        matched = [term for term in sorted(weighted) if term in line]
         if not matched:
             continue
         score = sum(weighted[term] for term in matched)
