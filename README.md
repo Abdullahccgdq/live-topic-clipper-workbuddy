@@ -1,4 +1,4 @@
-# 直播话题剪辑 · WorkBuddy 1.1.2
+# 直播话题剪辑 · WorkBuddy 1.1.3
 
 面向 WorkBuddy 和 Hy4 Flash 的独立技能，基于 live-topic-clipper 2.1.2。按话题表提取多段视频，可替换外录。目标客户端和模型仍需实机验证。
 

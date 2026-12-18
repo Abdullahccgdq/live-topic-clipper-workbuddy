@@ -4,7 +4,7 @@ description: 按话题表从长视频中找全话题片段，默认复制视频�
 whenToUse: 用户需要按话题表从直播、访谈或长视频提取所有对应片段，或用同步外录替换原视频声音时使用。
 ---
 
-# 直播按话题提取 · WorkBuddy 1.1.2
+# 直播按话题提取 · WorkBuddy 1.1.3
 
 按话题表找全原素材中每个话题的出现，保留相关前置内容，独立导出到话题文件夹，并附原素材时间说明和可选字幕。可选使用已有的完整外部录音，对齐、轻度优化一次后用于各段音轨替换。
 
@@ -31,6 +31,10 @@ PYTHON -B scripts/scan.py --job JOB
 PYTHON -B scripts/scan.py --job JOB --submit FILE
 PYTHON -B scripts/clipper.py export --job JOB --plan PLAN
 ```
+
+开始前：若本包根目录存在 `local-env.md`，先读它取得本机可用的 Python、FFmpeg 和本地 ASR 模型路径。`doctor` 报缺 ffmpeg/ffprobe、Python 依赖或 ASR 依赖时，先在用户工作区查找可用的解释器、FFmpeg/FFprobe 和本地 faster-whisper 模型目录；找到就直接写进 job，找不到再向用户询问；不要安装或下载。
+
+用户只给一句话（原片、录音、话题表所在目录，交付目录，可能加一句“要字幕”）时，自行识别并开工：视频按录屏/视频文件识别；音频按录音文件识别，一段或多段都放进 `external_audio`（多段用 `paths`，按时间顺序），有录音就替换原音轨；表格按话题表识别（CSV/JSON/XLSX）；未说明导出模式时用 `copy`；用户提到字幕或 SRT 时设 `"subtitles": true`，否则默认只交视频和说明。不要反问这些默认值，直接做完并报告。
 
 先检查，缺项先报告。prepare 成功后运行 scan，按返回的 phase 做一项，使用 template 填写新 JSON 文件并提交，循环直到 done。中断后不带 --submit 查询下一项。不要把空模板批量提交。长任务等待实际结果，不重复启动。
 
