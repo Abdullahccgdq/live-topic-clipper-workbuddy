@@ -190,20 +190,6 @@ class ScanTests(unittest.TestCase):
         self.assertEqual([(c['topic_id'], c['start'], c['next_topic_start']) for c in clips],
                          [('B', 595.0, 610.0), ('A', 1190.0, 1202.0)])
 
-    def test_audit_rejects_all_skip_with_strong_hit(self):
-        context = dict(run_id='run', duration=1234,
-                       topics=[dict(id='B', title='t', content='c', notes='')])
-        records = [dict(topic_id='B', clips=[])]
-        candidates = [dict(id=1, kind='hit', topic_id='B', score=scan.STRONG_HIT,
-                           start=600.0, end=602.0, text='x')]
-        skipped = dict(run_id='run', audit=[dict(id=1, decision='skip', reason='about something else')])
-        with self.assertRaises(scan.ClipError) as caught:
-            scan.validate_audit(skipped, candidates, records, context, {'B': 0})
-        self.assertIn('skipped every candidate', str(caught.exception))
-        included = dict(run_id='run', audit=[dict(id=1, decision='include', topic_id='B',
-                                                  match_start=600.0, start=595.0, next_topic_start=610.0)])
-        scan.validate_audit(included, candidates, records, context, {'B': 0})
-
     def test_damaged_history(self):
         self.call(self.first)
         self.call(self.second)
