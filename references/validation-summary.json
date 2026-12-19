@@ -1,8 +1,8 @@
 {
-  "version": "1.1.7",
+  "version": "1.1.8",
   "python": "3.11.9",
   "passed": true,
-  "tests_run": 92,
+  "tests_run": 93,
   "errors": 0,
   "failures": 0,
   "skipped": 0,
@@ -15,14 +15,14 @@
     "scripts/inputs.py": "b646ec08d62af2c915a196d604169ab630aa6748f04965bc4b33755a3ee973ab",
     "scripts/media.py": "dbbf974b6bd0734515ecac4d5a02674c63e55dfc1365eeebfe980ffa7a1e32d4",
     "scripts/package_skill.py": "0496e9a64b67d05e1e7a06fd3ed242d6ab2689ec0054fdf673c4e612a7d346c3",
-    "scripts/planner.py": "3a8dcfba46f81b09ea6d4a17962215f362ee94c9db7519527e83377c18b67cd1",
-    "scripts/scan.py": "6a6957dce16d7c500967e8083b109c0f9976e792a97c6be0cb89871d47f60414",
+    "scripts/planner.py": "98ab4d64d0a20213011519028b763796201feaceb00d01dd44f6a27eb0d1159a",
+    "scripts/scan.py": "124573482b0b144286ca72c779031fe1cdce4675e6ee410b1777394152beb8bb",
     "tests/test_audio.py": "d2c1ed922791c431d13125ef3dc5da37c117b2498777ca18584e76da8cd3f59d",
     "tests/test_controller.py": "e4569c89752c3c34ab9911d53aef8c821245a2a0fb2e8da020b8616124e5d85b",
     "tests/test_media.py": "cb30d2ca9d0538307d0745317be3bfc8369052f73930ddd40337b1e5d14487b2",
     "tests/test_names.py": "34d4413af532f0fcd5f98e612512d843ac6f3b7d43e074eb18f3370ab2c5642a",
     "tests/test_planner_inputs.py": "c941785e5f63cb23a522b32335a133e07d19c5f8a6d832ec42f74e6c104de0c5",
-    "tests/test_scan.py": "2140cf9652ec43519bb562c314a2c3ed9ca3509b2c5f3d85e1ed6871b3a74d83",
+    "tests/test_scan.py": "58045b916ce378c71f9ccf58b95afa77c3071b9ca0bdadb0f94200b372549411",
     "tests/test_seams.py": "0358e84d617606b845b0957d4a6909fba77b5f1a14b914fc0eea2cb1311096fd"
   }
 }

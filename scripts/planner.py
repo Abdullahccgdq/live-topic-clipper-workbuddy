@@ -9,7 +9,7 @@ import unicodedata
 
 from common import ClipError, safe_name
 
-VERSION = '1.1.7'
+VERSION = '1.1.8'
 
 
 def keyword_hits(transcript, topic, limit=12):

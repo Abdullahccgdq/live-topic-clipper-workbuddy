@@ -164,7 +164,7 @@ class ScanTests(unittest.TestCase):
     def test_audit_reviews_candidates_and_adds_clip(self):
         self.transcript = {'segments': [dict(start=600.0, end=602.0, text='女性出轨率远高于男性')]}
         self.context['topics'] = [dict(id='A', title='A', notes='', content=''),
-                                  dict(id='B', title='女性出轨率', notes='', content='')]
+                                  dict(id='B', title='女性出轨率', notes='', content='女性出轨率远高于男性')]
         self.first = dict(run_id='run', part=1, candidates=[dict(topic_id='A', match_start=1199)])
         self.second = dict(run_id='run', part=2, candidates=[])
         self.a = dict(run_id='run', topic_id='A', clips=[self.clip])
@@ -176,7 +176,11 @@ class ScanTests(unittest.TestCase):
         row = prompt['candidates'][0]
         self.assertEqual((row['kind'], row['topic_id']), ('hit', 'B'))
         self.assertIn('女性出轨率', row['text'])
+        self.assertEqual(row['topic_title'], '女性出轨率')
+        self.assertEqual(row['topic_content'], '女性出轨率远高于男性')
+        self.assertIn('女性出', row['content_overlap'])
         self.assertIn('bulk-skip', prompt['instruction'])
+        self.assertIn('topic_content', prompt['instruction'])
         self.call(dict(run_id='run', audit=[]), True)
         self.call(dict(run_id='run', audit=[dict(id=row['id'], decision='skip', reason=' ')]), True)
         done = self.call(dict(run_id='run', audit=[dict(id=row['id'], decision='include', topic_id='B',
@@ -185,6 +189,20 @@ class ScanTests(unittest.TestCase):
         clips = self.files[Path(done['plan'])]['clips']
         self.assertEqual([(c['topic_id'], c['start'], c['next_topic_start']) for c in clips],
                          [('B', 595.0, 610.0), ('A', 1190.0, 1202.0)])
+
+    def test_audit_rejects_all_skip_with_strong_hit(self):
+        context = dict(run_id='run', duration=1234,
+                       topics=[dict(id='B', title='t', content='c', notes='')])
+        records = [dict(topic_id='B', clips=[])]
+        candidates = [dict(id=1, kind='hit', topic_id='B', score=scan.STRONG_HIT,
+                           start=600.0, end=602.0, text='x')]
+        skipped = dict(run_id='run', audit=[dict(id=1, decision='skip', reason='about something else')])
+        with self.assertRaises(scan.ClipError) as caught:
+            scan.validate_audit(skipped, candidates, records, context, {'B': 0})
+        self.assertIn('skipped every candidate', str(caught.exception))
+        included = dict(run_id='run', audit=[dict(id=1, decision='include', topic_id='B',
+                                                  match_start=600.0, start=595.0, next_topic_start=610.0)])
+        scan.validate_audit(included, candidates, records, context, {'B': 0})
 
     def test_damaged_history(self):
         self.call(self.first)

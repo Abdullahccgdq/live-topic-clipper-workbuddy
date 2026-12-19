@@ -1,4 +1,4 @@
-# 直播话题剪辑 · WorkBuddy 1.1.7
+# 直播话题剪辑 · WorkBuddy 1.1.8
 
 面向 WorkBuddy 和 Hy4 Flash 的独立技能，基于 live-topic-clipper 2.1.2。按话题表提取多段视频，可替换外录。目标客户端和模型仍需实机验证。
 
@@ -31,7 +31,7 @@ PYTHON -B scripts/clipper.py export --job JOB --plan PLAN
 
 - part 阶段读完 material，按语义提取当前核心区间 [start,end) 内的全部候选，前后上下文只辅助判断。提交 `{"run_id":"当前ID","part":1,"candidates":[{"topic_id":"T001","match_start":15}]}`。每次出现分别记录。确认无候选用空数组。
 - topic 阶段对照话题和 candidates 反查 materials，包括没有关键词的段落。程序返回的 `keyword_hits` 是标题/内容词面在全转写上的命中窗口（已滤掉常见词），必须逐条看上下文，属于本话题就加入 clips；没有命中不代表没有，同义改写仍需通读 materials。检查漏段、误报和跨段连续内容，特别检查其他话题长片段内部是否嵌有本话题的独立提问。必要时用 `PYTHON -B scripts/clipper.py context --job JOB --at 秒数`。提交 `{"run_id":"当前ID","topic_id":"T001","clips":[{"match_start":15,"start":10,"next_topic_start":40}]}`。时间为原片相对秒，结束于片尾用 null。确认未找到才用空 clips。材料不足时停下说明缺口。
-- audit 阶段（全部 topic 提交后自动出现）：程序汇总易漏窗口（`hit` 高分词面命中、`followup` 来电末尾追问、`gap` 片段间空白），逐条读 `text` 后 include 或带原因 skip，不得批量跳过。提交 `{"run_id":"当前ID","audit":[{"id":1,"decision":"include","topic_id":"T035","match_start":7504.0,"start":7503.9,"next_topic_start":7510.9},{"id":2,"decision":"skip","reason":"..."}]}`，每个 id 一条。
+- audit 阶段（全部 topic 提交后自动出现）：程序汇总易漏窗口（`hit` 高分词面命中、`followup` 来电末尾追问、`gap` 片段间空白），每条 `hit` 附话题表的 `topic_title`、`topic_content` 和 `content_overlap` 线索。逐条读 `text` 后 include 或带原因 skip，不得批量跳过；窗口复述话题内容列的经历/观点就算重复出现，即使发生在另一个来电的回答里；存在 score ≥ 200 的 `hit` 却全部 skip 会被拒绝。提交 `{"run_id":"当前ID","audit":[{"id":1,"decision":"include","topic_id":"T035","match_start":7504.0,"start":7503.9,"next_topic_start":7510.9},{"id":2,"decision":"skip","reason":"..."}]}`，每个 id 一条。
 - done 阶段用返回的 plan 路径导出。导出自动检查，必要时用 `PYTHON -B scripts/clipper.py check --job JOB --plan PLAN --mode media` 复查。程序验证提交完整性，内容是否找全仍需模型判断。
 
 ### 判断示例

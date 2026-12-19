@@ -13,6 +13,7 @@ from planner import keyword_hits, make_plan, number, topic_folders
 
 PART_SECONDS = 1200
 HIT_SCORE = 13.0
+STRONG_HIT = 200.0
 GAP_SECONDS = 20.0
 FOLLOWUP_TAIL = 150.0
 FOLLOWUP_SPAN = 75.0
@@ -79,6 +80,14 @@ def window_text(transcript, start, end, limit=260):
     return ' '.join(parts)[:limit]
 
 
+def content_overlap(text, topic, limit=8):
+    def grams(value):
+        clean = ''.join(ch for ch in value if not ch.isspace() and ch not in '，。,.!?！？、；;：:"“”‘’()（）')
+        return {clean[i:i + 3] for i in range(len(clean) - 2)}
+    shared = grams(text) & grams(str(topic.get('title') or '') + str(topic.get('content') or ''))
+    return sorted(shared)[:limit]
+
+
 def audit_candidates(transcript, topics, records, duration):
     """Collect windows the per-topic pass tends to miss: strong lexical hits outside a
     topic's own clips, follow-up questions at the end of a call, and uncovered gaps."""
@@ -102,9 +111,12 @@ def audit_candidates(transcript, topics, records, duration):
         for hit in keyword_hits(transcript, topic):
             if hit['score'] < threshold or covered(topic['id'], hit['start'], hit['end']):
                 continue
+            text = window_text(transcript, hit['start'], hit['end'])
             hits.append(dict(kind='hit', topic_id=topic['id'], start=hit['start'], end=hit['end'],
                              score=hit['score'], terms=hit['terms'],
-                             text=window_text(transcript, hit['start'], hit['end'])))
+                             topic_title=str(topic.get('title') or ''),
+                             topic_content=str(topic.get('content') or '')[:300],
+                             content_overlap=content_overlap(text, topic), text=text))
     hits.sort(key=lambda row: (-row['score'], row['topic_id'], row['start']))
 
     followups = []
@@ -197,6 +209,7 @@ def validate_audit(data, candidates, records, context, ids):
             (float(clip['start']), duration if clip['next_topic_start'] is None else float(clip['next_topic_start']))
             for clip in record['clips']]
     seen = set()
+    included = 0
     for entry in data['audit']:
         if not isinstance(entry, dict) or 'id' not in entry:
             raise ClipError('Each audit entry needs an id and a decision')
@@ -213,6 +226,7 @@ def validate_audit(data, candidates, records, context, ids):
             continue
         if decision != 'include':
             raise ClipError(f'Audit {key} needs decision include or skip')
+        included += 1
         fields(entry, 'id', 'decision', 'topic_id', 'match_start', 'start', 'next_topic_start')
         topic = entry['topic_id']
         if not isinstance(topic, str) or topic not in ids:
@@ -234,6 +248,16 @@ def validate_audit(data, candidates, records, context, ids):
             overlap = min(end, b) - max(start, a)
             if overlap >= 0.8 * min(end - start, b - a):
                 raise ClipError(f'Audit {key} repeats a clip already submitted for {topic}')
+    strong = sorted((row for row in candidates if row['kind'] == 'hit' and row['score'] >= STRONG_HIT),
+                    key=lambda row: -row['score'])
+    if included == 0 and strong:
+        top = ', '.join(
+            f'#{row["id"]} {row["topic_id"]} score {row["score"]:.0f}' +
+            (f' shared {"/".join(row["content_overlap"][:3])}' if row.get('content_overlap') else '')
+            for row in strong[:3])
+        raise ClipError('Audit skipped every candidate although strong lexical hits remain (' + top +
+                        '). Compare each hit text with its topic_content: a repeated occurrence inside another '
+                        'topic\'s answer still counts. Include the real ones or explain why each is unrelated')
 
 
 def scan(job, submit=None):
@@ -332,12 +356,19 @@ def scan(job, submit=None):
                     template=dict(run_id=run_id, audit=[]),
                     instruction=('Audit the candidate windows below before the plan is built. Read every candidate text; '
                                  'for each id either include it as a real occurrence of a listed topic or skip it with a short reason. '
-                                 'kind=hit is a lexical match tied to topic_id: include it under that topic when the words mean this '
-                                 'topic (even a brief nested mention of 5-20 seconds counts, overlapping another clip is allowed), '
-                                 'skip when the words are about something else. kind=followup is the end of a call where the caller '
+                                 'kind=hit is a lexical match tied to topic_id; each hit also shows topic_title, topic_content '
+                                 'and content_overlap (three-character phrases shared with the topic row) as clues, not verdicts. '
+                                 'Compare the window with topic_content: include it when the window repeats or '
+                                 'paraphrases the experience or opinion written in topic_content, even if it is said while answering '
+                                 'another caller or sits inside another topic\'s clip (a brief nested mention of 5-20 seconds counts, '
+                                 'overlapping another clip is allowed). Generic scripts repeated to many callers (发私信、退50、'
+                                 '整理成文字) are not an occurrence unless topic_content is about that script. skip when the words '
+                                 'are about something else. kind=followup is the end of a call where the caller '
                                  'asks another question: map it to the topic that question matches, or skip if none. kind=gap is '
                                  'speech between two clips: map it to any topic it matches, or skip. Do not bulk-skip: high-score '
-                                 'hits and follow-up questions are exactly where repeated occurrences hide. Each include entry is '
+                                 'hits and follow-up questions are exactly where repeated occurrences hide. An audit that skips '
+                                 'every candidate while any hit has score >= 200 is rejected, so re-read those hits against '
+                                 'topic_content and include the real ones. Each include entry is '
                                  '{"id": n, "decision": "include", "topic_id": "Txxx", "match_start": a, "start": b, '
                                  '"next_topic_start": c} in source seconds with bounds within about 20 seconds of the window; each '
                                  'skip entry is {"id": n, "decision": "skip", "reason": "..."}.'))
