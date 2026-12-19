@@ -9,7 +9,7 @@ import unicodedata
 
 from common import ClipError, safe_name
 
-VERSION = '1.1.9'
+VERSION = '1.1.10'
 
 
 def keyword_hits(transcript, topic, limit=12):
@@ -61,7 +61,7 @@ def keyword_hits(transcript, topic, limit=12):
     windows.sort(key=lambda row: row['score'], reverse=True)
     result = []
     for window in windows[:limit]:
-        top = sorted(window['terms'], key=lambda term: (weighted[term], len(term)), reverse=True)[:5]
+        top = sorted(window['terms'], key=lambda term: (-weighted[term], -len(term), term))[:5]
         result.append({'start': round(window['start'], 2), 'end': round(window['end'], 2),
                        'score': round(window['score'], 1), 'terms': top,
                        'text': window['text'][:120]})

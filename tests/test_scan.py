@@ -3,7 +3,9 @@ from contextlib import redirect_stdout, redirect_stderr
 from copy import deepcopy
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -139,6 +141,26 @@ class ScanTests(unittest.TestCase):
                                       content='', notes=''))
         self.assertTrue(any(h['start'] <= 100.0 <= h['end'] for h in hits), hits)
         self.assertFalse(any('普通闲聊' in h['text'] for h in hits), hits)
+
+    def test_keyword_hits_are_deterministic_across_hash_seeds(self):
+        scripts = str(Path(scan.__file__).resolve().parent)
+        code = (
+            "import json,sys\n"
+            f"sys.path.insert(0, {scripts!r})\n"
+            "from planner import keyword_hits\n"
+            "segments=[dict(start=float(n*20),end=float(n*20+2),text='普通闲聊内容第%d段'%n) for n in range(1,12)]\n"
+            "segments[5]=dict(start=100.0,end=102.0,text='女性出轨率远高于男性 男性出轨率 精神层面 物理层面 后悔离婚 女性出轨')\n"
+            "segments[8]=dict(start=170.0,end=172.0,text='精神层面 物理层面 后悔离婚 女性出轨率')\n"
+            "topic=dict(id='T',title='你说女性出轨率高，我以为男性出轨率高，就很好奇是事实吗。',"
+            "content='非常后悔离婚 精神层面最大 物理层面',notes='')\n"
+            "print(json.dumps(keyword_hits({'segments':segments},topic),ensure_ascii=False))\n"
+        )
+        outputs = set()
+        for seed in ('0', '1', '2', '3'):
+            result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
+                                    encoding='utf-8', env=dict(os.environ, PYTHONHASHSEED=seed), check=True)
+            outputs.add(result.stdout)
+        self.assertEqual(len(outputs), 1, outputs)
 
     def test_repeat_nested_review_and_long_call(self):
         start = self.call()
